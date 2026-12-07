@@ -10,7 +10,7 @@ import { Canvas } from "@react-three/fiber";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import Snow from "./Snow";
-import { PUBLIC_ASSETS_URL } from "../config/constant";
+import { PUBLIC_ASSETS_URL } from "../../config/constant";
 
 // tinh do day tuyet tu count * size, clamp + normalize ve [0,1]
 function computeSnowLevel(count: number, size: number) {

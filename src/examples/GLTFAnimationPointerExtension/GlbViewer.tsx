@@ -377,7 +377,7 @@ export function GlbViewer({ extendLoader }: GlbViewerProps) {
           Trang ví dụ này sẽ ngừng support chức năng upload trong thời gian tới.
           Vui lòng dùng{" "}
           <a
-            href="https://gltf-info.anhldh.com"
+            href="https://gltf.info"
             target="_blank"
             rel="noopener noreferrer"
             style={{ color: "#f90404", textDecoration: "underline" }}

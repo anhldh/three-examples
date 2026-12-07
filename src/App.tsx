@@ -1,30 +1,22 @@
 import { useState } from "react";
-import ModelViewer from "./components/ModelViewer";
-import PLYViewer from "./ply/PlyViewer";
 import Home, { type ExampleId } from "./components/Home";
-import LodViewer from "./lod/LodViewer";
-import SparkViewer from "./spark/SparkViewer";
-import { GlbViewer } from "./GLTFAnimationPointerExtension/GlbViewer";
-import ModelViewerGoogle from "./model-viewer/ModelViewer";
-import EnvironmentScene from "./environment-light/Scene";
-import ExplosionScene from "./fire/SceneFire";
-import ExplosionFx from "./explosionfx/ExplosionFx";
-import SnowScene from "./snow/SnowScene";
-import LightmapViewer from "./baked/BakedModel";
-import RainScene from "./rain/RainScene";
-import BotNavDemo from "./navmesh/BotNavDemo";
-import TrainGame from "./train-game/TrainGame";
-import NobookSimulation from "./nobook/NobookSimulation";
-import MuseumControlsDemo from "./camera-control/MuseumControlsDemo";
-import TilesViewer from "./3dtiles/TilesViewer";
-import CesiumViewer from "./cesium/CesiumViewer";
-import KtxViewer from "./ktx-viewer/KtxViewer";
-import WebGPUExample from "./webgpu/WebGPUExample";
-import WebGPUGalaxyExample from "./webgpu/WebGPUGalaxyExample";
-import WebGPUDrawCallComparisonExample from "./webgpu/WebGPUDrawCallComparisonExample";
+import LodViewer from "./examples/lod/LodViewer";
+import SparkViewer from "./examples/spark/SparkViewer";
+import { GlbViewer } from "./examples/GLTFAnimationPointerExtension/GlbViewer";
+import ModelViewerGoogle from "./examples/model-viewer/ModelViewer";
+import EnvironmentScene from "./examples/environment-light/Scene";
+import ExplosionScene from "./examples/fire/SceneFire";
+import ExplosionFx from "./examples/explosionfx/ExplosionFx";
+import SnowScene from "./examples/snow/SnowScene";
+import TrainGame from "./examples/train-game/TrainGame";
+import NobookSimulation from "./examples/nobook/NobookSimulation";
+import MuseumControlsDemo from "./examples/camera-control/MuseumControlsDemo";
+import WebGPUExample from "./examples/webgpu/WebGPUExample";
+import WebGPUGalaxyExample from "./examples/webgpu/WebGPUGalaxyExample";
+import WebGPUDrawCallComparisonExample from "./examples/webgpu/WebGPUDrawCallComparisonExample";
 
-import Compare from "./compare/Compare";
-import SmokePreview from "./smoke/SmokePreview";
+import Compare from "./examples/compare/Compare";
+import NavMeshGenerator from "./examples/navmesh-generator/NavMeshGenerator";
 
 function App() {
   const [current, setCurrent] = useState<ExampleId | null>(null);
@@ -59,8 +51,6 @@ function App() {
           </div>
         )}
 
-        {current === "model" && <ModelViewer />}
-        {current === "ply" && <PLYViewer />}
         {current === "lod" && <LodViewer />}
         {current === "spark" && <SparkViewer />}
         {current === "animation-pointer" && <GlbViewer />}
@@ -69,19 +59,13 @@ function App() {
         {current === "fireball" && <ExplosionScene />}
         {current === "explosion" && <ExplosionFx />}
         {current === "snows" && <SnowScene />}
-        {current === "baked" && <LightmapViewer />}
-        {current === "rain" && <RainScene />}
-        {current === "path" && <BotNavDemo />}
         {current === "train" && <TrainGame />}
         {current === "nobook" && <NobookSimulation />}
-        {current === "3dtiles" && <TilesViewer />}
-        {current === "cesium" && <CesiumViewer />}
-        {current === "ktx2" && <KtxViewer />}
         {current === "webgpu" && <WebGPUExample />}
         {current === "webgpu-galaxy" && <WebGPUGalaxyExample />}
         {current === "webgpu-draw-calls" && <WebGPUDrawCallComparisonExample />}
         {current === "compare" && <Compare />}
-        {current === "smoke" && <SmokePreview />}
+        {current === "navmesh-generator" && <NavMeshGenerator />}
         {current === "camera-controls" && (
           <div
             style={{

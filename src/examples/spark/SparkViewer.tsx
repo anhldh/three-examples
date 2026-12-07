@@ -13,7 +13,7 @@ import { detectPlyType, type PlyInfo } from "./plyDetect";
 import { SplatViewer } from "./SplatViewer";
 import { MeshViewer } from "./MeshViewer";
 import { PointCloudViewer } from "./PointCloudViewer";
-import { LoadingOverlay } from "../common/LoadingOverlay";
+import { LoadingOverlay } from "./LoadingOverlay";
 
 interface DetectResult {
   url: string;

@@ -1,9 +1,8 @@
 import { useState } from "react";
 
 export type ExampleId =
+  | "navmesh-generator"
   | "compare"
-  | "model"
-  | "ply"
   | "lod"
   | "spark"
   | "animation-pointer"
@@ -12,20 +11,12 @@ export type ExampleId =
   | "fireball"
   | "explosion"
   | "snows"
-  | "clouds"
-  | "baked"
-  | "rain"
-  | "path"
   | "train"
   | "nobook"
   | "camera-controls"
-  | "3dtiles"
-  | "cesium"
-  | "ktx2"
   | "webgpu"
   | "webgpu-galaxy"
-  | "webgpu-draw-calls"
-  | "smoke";
+  | "webgpu-draw-calls";
 
 interface Example {
   id: ExampleId;
@@ -37,6 +28,19 @@ interface Example {
 }
 
 const EXAMPLES: Example[] = [
+  {
+    id: "navmesh-generator",
+    title: "navmesh / generator",
+    description:
+      "Sinh và xuất NavMesh (.bin, .glb) cho model 3D bằng recast-navigation.",
+    tags: [
+      "three.js",
+      "react-three-fiber",
+      "navmesh",
+      "recast-navigation",
+      "glb",
+    ],
+  },
   {
     id: "webgpu",
     title: "webgpu / linked particles",
@@ -95,13 +99,6 @@ const EXAMPLES: Example[] = [
     image: "/example-thumbnail/12.jpg",
   },
   {
-    id: "path",
-    title: "navmesh / path finding",
-    description: "Tìm đường đi cho nhân vật trong model",
-    tags: ["three.js", "navmesh", "path"],
-    image: "/example-thumbnail/10.jpg",
-  },
-  {
     id: "nobook",
     title: "nobook /simulation",
     description: "Mô phỏng nobook",
@@ -116,23 +113,6 @@ const EXAMPLES: Example[] = [
     tags: ["glb", "lod", "model-viewer"],
     image: "/example-thumbnail/3.jpg",
   },
-  {
-    id: "model",
-    title: "model / glb / shadow",
-    description:
-      "Xem model GLB với ground shadow, environment HDR và điều khiển ánh sáng / ground qua Leva.",
-    tags: ["react-three-fiber", "drei", "leva", "shadow"],
-    image: "/example-thumbnail/1.jpg",
-  },
-  {
-    id: "ply",
-    title: "ply / point cloud",
-    description:
-      "Kéo thả file .ply để xem point cloud hoặc mesh. Hỗ trợ cả định dạng ASCII và Binary PLY.",
-    tags: ["three.js", "point cloud", "mesh", "drag & drop"],
-    image: "/example-thumbnail/2.jpg",
-  },
-
   {
     id: "spark",
     title: "spark / gaussian splatting",
@@ -162,38 +142,6 @@ const EXAMPLES: Example[] = [
     tags: ["three.js", "shader", "explosion"],
     image: "/example-thumbnail/7.jpg",
   },
-  // {
-  //   id: "baked",
-  //   title: "shader / baked lighting",
-  //   description: "Hiển thị hiệu ứng baked Lighting",
-  //   tags: ["three.js", "shader", "baked Lighting"],
-  //   image: "",
-  // },
-  {
-    id: "rain",
-    title: "shader / rain",
-    description: "Hiển thị hiệu ứng mưa",
-    tags: ["three.js", "shader", "rain"],
-    image: "/example-thumbnail/9.jpg",
-  },
-  {
-    id: "3dtiles",
-    title: "3d-tiles / viewer",
-    description: "Hiển thị tileset 3D Tiles bằng 3d-tiles-renderer.",
-    tags: ["three.js", "3d-tiles", "streaming"],
-  },
-  {
-    id: "cesium",
-    title: "cesium / 3d-tiles",
-    description: "Hiển thị cùng tileset bằng CesiumJS để so sánh.",
-    tags: ["cesium", "3d-tiles"],
-  },
-  {
-    id: "ktx2",
-    title: "texture / ktx2 viewer",
-    description: "Chọn hoặc kéo thả file KTX2 để xem đúng tỷ lệ ảnh.",
-    tags: ["three.js", "drei", "ktx2", "texture", "drag & drop"],
-  },
   {
     id: "camera-controls",
     title: "camera-controls / demo",
@@ -202,25 +150,11 @@ const EXAMPLES: Example[] = [
     // image: "/example-thumbnail/14.jpg",
   },
   {
-    id: "smoke",
-    title: "shader / smoke",
-    description: "Hiển thị hiệu ứng khói",
-    tags: ["three.js", "shader", "smoke"],
-    // image: "/example-thumbnail/15.jpg",
-  },
-  {
     id: "compare",
     title: "compare / webgl vs webgpu",
     description: "So sánh hiệu năng WebGL và WebGPU",
     tags: ["three.js", "webgl", "webgpu", "compare"],
     // image: "/example-thumbnail/16.jpg",
-  },
-  {
-    id: "smoke",
-    title: "shader / smoke",
-    description: "Hiển thị hiệu ứng khói",
-    tags: ["three.js", "shader", "smoke"],
-    // image: '/example-thumbnail/15.jpg',
   },
 ];
 
