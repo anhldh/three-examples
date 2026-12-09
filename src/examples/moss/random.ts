@@ -1,0 +1,71 @@
+export type Rng = () => number;
+
+export function randomSeed(seed: number): Rng {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const clamp = (x: number, lo = 0, hi = 1): number =>
+  Math.max(lo, Math.min(hi, x));
+
+export const smoothstep = (a: number, b: number, x: number): number => {
+  const t = clamp((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+export function smootherstep(a: number, b: number, x: number): number {
+  const t = clamp((x - a) / (b - a));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function hash(x: number, y: number, z: number): number {
+  let h =
+    Math.imul(x, 374761393) ^
+    Math.imul(y, 668265263) ^
+    Math.imul(z, 2147483647);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+export function noise(x: number, y: number, z: number): number {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fy = y - iy;
+  const fz = z - iz;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const w = fz * fz * (3 - 2 * fz);
+  let sum = 0;
+  for (let k = 0; k < 2; k++) {
+    for (let j = 0; j < 2; j++) {
+      for (let i = 0; i < 2; i++) {
+        sum +=
+          hash(ix + i, iy + j, iz + k) *
+          (i ? u : 1 - u) *
+          (j ? v : 1 - v) *
+          (k ? w : 1 - w);
+      }
+    }
+  }
+  return sum;
+}
+
+export function fbm(x: number, y: number, z: number, octaves = 4): number {
+  let sum = 0;
+  let amplitude = 0.5;
+  for (let i = 0; i < octaves; i++) {
+    sum += amplitude * noise(x, y, z);
+    x = x * 2.03 + 7.1;
+    y = y * 2.03 + 3.7;
+    z = z * 2.03 + 1.9;
+    amplitude *= 0.5;
+  }
+  return sum;
+}

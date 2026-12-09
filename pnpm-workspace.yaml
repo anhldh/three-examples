@@ -1,1 +1,2 @@
-
+minimumReleaseAgeExclude:
+  - '@anhldh/gltf-lod-loader@0.0.13'
