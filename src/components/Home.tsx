@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 export type ExampleId =
+  | "moss"
   | "navmesh-generator"
   | "compare"
   | "lod"
@@ -29,6 +30,21 @@ interface Example {
 
 const EXAMPLES: Example[] = [
   {
+    id: "moss",
+    title: "webgpu / moss garden",
+    description:
+      "Đá rêu nổi procedural 100% TSL với MeshletDrawingPipeline, ClusteredLighting và đom đóm.",
+    tags: [
+      "three.js",
+      "react-three-fiber",
+      "webgpu",
+      "tsl",
+      "meshlets",
+      "moss",
+    ],
+    image: "/example-thumbnail/moss.webp",
+  },
+  {
     id: "navmesh-generator",
     title: "navmesh / generator",
     description:
@@ -40,6 +56,7 @@ const EXAMPLES: Example[] = [
       "recast-navigation",
       "glb",
     ],
+    image: "/example-thumbnail/navmesh-ex.jpg",
   },
   {
     id: "webgpu",

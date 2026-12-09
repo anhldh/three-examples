@@ -34,6 +34,7 @@ import {
   type NavMeshIntermediates,
   type NavMeshParams,
   type NavMeshStats,
+  type ObstacleBox,
 } from "./recastUtils";
 import "./navmesh-generator.css";
 
@@ -51,6 +52,9 @@ interface GeneratedNavMesh {
   stats: NavMeshStats;
   intermediates: NavMeshIntermediates | null;
   version: number;
+  builtBoxes: ObstacleBox[];
+  builtCh: number;
+  builtWalkableClimb: number;
 }
 
 interface PathTestState {
@@ -195,6 +199,9 @@ export default function NavMeshGenerator() {
   const [params, setParams] = useState<NavMeshParams>(DEFAULT_NAVMESH_PARAMS);
   const [region, setRegion] = useState<CylinderRegion>(DEFAULT_REGION);
   const [pickCenterEnabled, setPickCenterEnabled] = useState(false);
+  const [obstacleBoxes, setObstacleBoxes] = useState<ObstacleBox[]>([]);
+  const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null);
+  const [placeBoxEnabled, setPlaceBoxEnabled] = useState(false);
   const [generated, setGenerated] = useState<GeneratedNavMesh | null>(null);
   const [urlInput, setUrlInput] = useState("");
 
@@ -215,6 +222,7 @@ export default function NavMeshGenerator() {
   const [showHeightfield, setShowHeightfield] = useState(false);
   const [navMeshOpacity, setNavMeshOpacity] = useState(0.55);
   const [showGrid, setShowGrid] = useState(true);
+  const [showBoxes, setShowBoxes] = useState(true);
 
   // Interactive modes (prune connected region / pathfinding test)
   const [pruneModeEnabled, setPruneModeEnabled] = useState(false);
@@ -222,6 +230,7 @@ export default function NavMeshGenerator() {
   const [pathState, setPathState] = useState<PathTestState>(EMPTY_PATH);
 
   const dragDepthRef = useRef(0);
+  const boxSeqRef = useRef(0);
   const resourcesRef = useRef<{
     loadSeq: number;
     buildSeq: number;
@@ -298,6 +307,9 @@ export default function NavMeshGenerator() {
       }
       res.modelObj = next.object;
       setModel(next);
+      setObstacleBoxes([]);
+      setSelectedBoxId(null);
+      setPlaceBoxEnabled(false);
     },
     [clearNavMesh],
   );
@@ -307,6 +319,7 @@ export default function NavMeshGenerator() {
       geometry: ExtractedGeometry,
       nextParams: NavMeshParams,
       nextRegion: CylinderRegion,
+      nextBoxes: ObstacleBox[],
     ) => {
       const res = resourcesRef.current;
       const seq = ++res.buildSeq;
@@ -323,6 +336,7 @@ export default function NavMeshGenerator() {
           geometry,
           nextParams,
           nextRegion,
+          nextBoxes,
         );
         if (seq !== res.buildSeq) {
           result.navMesh.destroy();
@@ -336,15 +350,24 @@ export default function NavMeshGenerator() {
         disposeNavMeshIntermediates(res.intermediates);
         res.intermediates = result.intermediates;
 
-        setGenerated({ ...result, version: 0 });
+        setGenerated({
+          ...result,
+          version: 0,
+          builtBoxes: nextBoxes.map((b) => ({ ...b })),
+          builtCh: Math.max(0.01, nextParams.ch),
+          builtWalkableClimb: Math.max(0, nextParams.walkableClimb),
+        });
         setPruneModeEnabled(false);
+        setPlaceBoxEnabled(false);
         setPathState(EMPTY_PATH);
         setShowNavMesh(true);
         if (!result.intermediates) {
           setShowHeightfield(false);
         }
+        const boxNote =
+          nextBoxes.length > 0 ? ` · tránh ${nextBoxes.length} decor box` : "";
         setStatusText(
-          `Đã sinh ${result.stats.polyCount.toLocaleString()} polygon (${result.stats.mode}) trong ${result.stats.buildTimeMs.toFixed(0)} ms`,
+          `Đã sinh ${result.stats.polyCount.toLocaleString()} polygon (${result.stats.mode}${boxNote}) trong ${result.stats.buildTimeMs.toFixed(0)} ms`,
         );
       } catch (err) {
         if (seq !== res.buildSeq) return;
@@ -391,7 +414,7 @@ export default function NavMeshGenerator() {
     setParams(DEFAULT_NAVMESH_PARAMS);
     setRegion(nextRegion);
     setPickCenterEnabled(false);
-    await runBuild(geometry, DEFAULT_NAVMESH_PARAMS, nextRegion);
+    await runBuild(geometry, DEFAULT_NAVMESH_PARAMS, nextRegion, []);
   }, [replaceModel, runBuild]);
 
   // Initial load of built-in sample scene + cleanup on unmount
@@ -437,7 +460,13 @@ export default function NavMeshGenerator() {
           isSample: true,
         });
         setRegion(createDefaultRegion(geometry, false));
-        setGenerated({ ...result, version: 0 });
+        setGenerated({
+          ...result,
+          version: 0,
+          builtBoxes: [],
+          builtCh: DEFAULT_NAVMESH_PARAMS.ch,
+          builtWalkableClimb: DEFAULT_NAVMESH_PARAMS.walkableClimb,
+        });
         setStatusText(
           `Đã sinh ${result.stats.polyCount.toLocaleString()} polygon (${result.stats.mode}) trong ${result.stats.buildTimeMs.toFixed(0)} ms`,
         );
@@ -602,7 +631,72 @@ export default function NavMeshGenerator() {
 
   const handleGenerate = () => {
     if (!model || isGenerating) return;
-    void runBuild(model.geometry, params, region);
+    void runBuild(model.geometry, params, region, obstacleBoxes);
+  };
+
+  const selectedBox = useMemo(
+    () => obstacleBoxes.find((b) => b.id === selectedBoxId) ?? null,
+    [obstacleBoxes, selectedBoxId],
+  );
+
+  const spawnObstacleBox = useCallback(
+    (x: number, y: number, z: number) => {
+      const seq = ++boxSeqRef.current;
+      const template = selectedBox;
+      const newBox: ObstacleBox = {
+        id: `box-${seq}`,
+        name: `Box ${seq}`,
+        x: Number(x.toFixed(2)),
+        y: Number(y.toFixed(2)),
+        z: Number(z.toFixed(2)),
+        width: template?.width ?? 1.4,
+        height: template?.height ?? 1.4,
+        depth: template?.depth ?? 1.4,
+        rotationY: template?.rotationY ?? 0,
+      };
+      setObstacleBoxes((prev) => [...prev, newBox]);
+      setSelectedBoxId(newBox.id);
+      setShowBoxes(true);
+      setStatusText(
+        `Đã đặt ${newBox.name} tại (${newBox.x}, ${newBox.z}) — bấm "Sinh NavMesh" để áp dụng`,
+      );
+    },
+    [selectedBox],
+  );
+
+  const handlePlaceBox = useCallback(
+    (point: THREE.Vector3) => {
+      spawnObstacleBox(point.x, point.y, point.z);
+    },
+    [spawnObstacleBox],
+  );
+
+  const handleAddQuickBox = () => {
+    const cx = region.enabled ? region.centerX : 0;
+    const cy = region.enabled ? region.centerY : 0;
+    const cz = region.enabled ? region.centerZ : 0;
+    spawnObstacleBox(cx, cy, cz);
+  };
+
+  const updateSelectedBox = (
+    key: keyof Omit<ObstacleBox, "id" | "name">,
+    raw: string,
+  ) => {
+    if (!selectedBoxId) return;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return;
+    const clamped =
+      key === "width" || key === "height" || key === "depth"
+        ? Math.max(0.1, num)
+        : num;
+    setObstacleBoxes((prev) =>
+      prev.map((b) => (b.id === selectedBoxId ? { ...b, [key]: clamped } : b)),
+    );
+  };
+
+  const removeBox = (id: string) => {
+    setObstacleBoxes((prev) => prev.filter((b) => b.id !== id));
+    setSelectedBoxId((prev) => (prev === id ? null : prev));
   };
 
   const handlePickRegionCenter = useCallback((point: THREE.Vector3) => {
@@ -653,7 +747,13 @@ export default function NavMeshGenerator() {
   const handleRestorePruned = () => {
     const navMesh = resourcesRef.current.navMesh;
     if (!navMesh || !generated) return;
-    const updated = restoreAllNavMeshPolys(navMesh, generated.stats);
+    const updated = restoreAllNavMeshPolys(
+      navMesh,
+      generated.stats,
+      generated.builtBoxes,
+      generated.builtCh,
+      generated.builtWalkableClimb,
+    );
     setGenerated((prev) =>
       prev
         ? {
@@ -853,6 +953,12 @@ export default function NavMeshGenerator() {
             region={region}
             pickCenterEnabled={pickCenterEnabled}
             onPickRegionCenter={handlePickRegionCenter}
+            obstacleBoxes={obstacleBoxes}
+            selectedBoxId={selectedBoxId}
+            showBoxes={showBoxes}
+            placeBoxEnabled={placeBoxEnabled}
+            onPlaceBox={handlePlaceBox}
+            onSelectBox={setSelectedBoxId}
             showModel={showModel}
             modelOpacity={modelOpacity}
             showNavMesh={showNavMesh}
@@ -947,11 +1053,194 @@ export default function NavMeshGenerator() {
             )}
           </section>
 
-          {/* 2. NavMesh Generation Config */}
+          {/* 2. Decor / Obstacle Boxes */}
           <section className="nm-section">
             <div className="nm-section-head">
               <span className="nm-section-title">
-                2. NavMesh Generation Config
+                2. Vật cản / Decor Box ({obstacleBoxes.length})
+              </span>
+              {obstacleBoxes.length > 0 && (
+                <button
+                  type="button"
+                  className="nm-btn nm-btn-ghost"
+                  onClick={() => {
+                    setObstacleBoxes([]);
+                    setSelectedBoxId(null);
+                  }}
+                >
+                  Xóa hết
+                </button>
+              )}
+            </div>
+
+            <div className="nm-row">
+              <button
+                type="button"
+                className={`nm-btn${placeBoxEnabled ? " nm-btn-rose-active" : ""}`}
+                style={{ flex: 1 }}
+                disabled={!model}
+                onClick={() => {
+                  setPlaceBoxEnabled((v) => {
+                    const next = !v;
+                    if (next) {
+                      setPickCenterEnabled(false);
+                      setPruneModeEnabled(false);
+                      setPathTestEnabled(false);
+                      setShowBoxes(true);
+                      setStatusText(
+                        "Click lên mặt sàn model để đặt Box vật cản (click nút này lần nữa để dừng)",
+                      );
+                    }
+                    return next;
+                  });
+                }}
+              >
+                {placeBoxEnabled ? "Đang đặt Box (dừng)" : "Click sàn đặt Box"}
+              </button>
+              <button
+                type="button"
+                className="nm-btn"
+                disabled={!model}
+                onClick={handleAddQuickBox}
+              >
+                + Thêm
+              </button>
+            </div>
+
+            {obstacleBoxes.length > 0 && (
+              <div className="nm-box-list">
+                {obstacleBoxes.map((box) => (
+                  <div
+                    key={box.id}
+                    className={`nm-box-item${box.id === selectedBoxId ? " selected" : ""}`}
+                    onClick={() => setSelectedBoxId(box.id)}
+                  >
+                    <span>
+                      {box.name} ({box.width}×{box.height}×{box.depth}m)
+                    </span>
+                    <button
+                      type="button"
+                      className="nm-btn nm-btn-ghost"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeBox(box.id);
+                      }}
+                      title="Xóa box này"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {selectedBox && (
+              <div className="nm-box-editor">
+                <div className="nm-field-grid-3">
+                  <label className="nm-field">
+                    <span className="nm-field-label">Rộng (W)</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.1}
+                      min={0.1}
+                      value={selectedBox.width}
+                      onChange={(e) =>
+                        updateSelectedBox("width", e.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="nm-field">
+                    <span className="nm-field-label">Cao (H)</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.1}
+                      min={0.1}
+                      value={selectedBox.height}
+                      onChange={(e) =>
+                        updateSelectedBox("height", e.target.value)
+                      }
+                    />
+                  </label>
+                  <label className="nm-field">
+                    <span className="nm-field-label">Sâu (D)</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.1}
+                      min={0.1}
+                      value={selectedBox.depth}
+                      onChange={(e) =>
+                        updateSelectedBox("depth", e.target.value)
+                      }
+                    />
+                  </label>
+                </div>
+
+                <div className="nm-field-grid-3">
+                  <label className="nm-field">
+                    <span className="nm-field-label">X</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.2}
+                      value={selectedBox.x}
+                      onChange={(e) => updateSelectedBox("x", e.target.value)}
+                    />
+                  </label>
+                  <label className="nm-field">
+                    <span className="nm-field-label">Đáy Y</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.2}
+                      value={selectedBox.y}
+                      onChange={(e) => updateSelectedBox("y", e.target.value)}
+                    />
+                  </label>
+                  <label className="nm-field">
+                    <span className="nm-field-label">Z</span>
+                    <input
+                      type="number"
+                      className="nm-input"
+                      step={0.2}
+                      value={selectedBox.z}
+                      onChange={(e) => updateSelectedBox("z", e.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <label className="nm-slider-row">
+                  <span className="nm-meta-row">
+                    <span>Xoay Y</span>
+                    <span>{selectedBox.rotationY}°</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={180}
+                    step={5}
+                    value={selectedBox.rotationY}
+                    onChange={(e) =>
+                      updateSelectedBox("rotationY", e.target.value)
+                    }
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="nm-upload-sub">
+              Đặt box đại diện cho decor/tủ/bàn rồi bấm <b>Sinh NavMesh</b> để
+              đục lỗ tránh vật cản.
+            </div>
+          </section>
+
+          {/* 3. NavMesh Generation Config */}
+          <section className="nm-section">
+            <div className="nm-section-head">
+              <span className="nm-section-title">
+                3. NavMesh Generation Config
               </span>
               <button
                 type="button"
@@ -1141,6 +1430,7 @@ export default function NavMeshGenerator() {
                         setPickCenterEnabled((v) => {
                           const next = !v;
                           if (next) {
+                            setPlaceBoxEnabled(false);
                             setPruneModeEnabled(false);
                             setPathTestEnabled(false);
                             setStatusText("Click lên bề mặt model để đặt tâm hình trụ");
@@ -1249,11 +1539,11 @@ export default function NavMeshGenerator() {
             </div>
           )}
 
-          {/* 3. Result & Export */}
+          {/* 4. Result & Export */}
           {generated && (
             <section className="nm-section">
               <div className="nm-section-head">
-                <span className="nm-section-title">3. Kết quả & Xuất file</span>
+                <span className="nm-section-title">4. Kết quả & Xuất file</span>
               </div>
 
               <div className="nm-meta">
@@ -1298,6 +1588,7 @@ export default function NavMeshGenerator() {
                     setPruneModeEnabled((v) => {
                       const next = !v;
                       if (next) {
+                        setPlaceBoxEnabled(false);
                         setPathTestEnabled(false);
                         setPickCenterEnabled(false);
                         setShowNavMesh(true);
@@ -1344,10 +1635,10 @@ export default function NavMeshGenerator() {
             </section>
           )}
 
-          {/* 4. Display & Pathfinding Test */}
+          {/* 5. Display & Pathfinding Test */}
           <section className="nm-section">
             <div className="nm-section-head">
-              <span className="nm-section-title">4. Hiển thị & Kiểm tra</span>
+              <span className="nm-section-title">5. Hiển thị & Kiểm tra</span>
             </div>
 
             <div className="nm-check-grid">
@@ -1382,6 +1673,14 @@ export default function NavMeshGenerator() {
                   onChange={(e) => setShowGrid(e.target.checked)}
                 />
                 <span>Lưới nền</span>
+              </label>
+              <label className="nm-check">
+                <input
+                  type="checkbox"
+                  checked={showBoxes}
+                  onChange={(e) => setShowBoxes(e.target.checked)}
+                />
+                <span>Hiện Decor Box</span>
               </label>
             </div>
 
@@ -1434,6 +1733,7 @@ export default function NavMeshGenerator() {
                   const checked = e.target.checked;
                   setPathTestEnabled(checked);
                   if (checked) {
+                    setPlaceBoxEnabled(false);
                     setPickCenterEnabled(false);
                     setPruneModeEnabled(false);
                   }

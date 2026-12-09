@@ -17,6 +17,7 @@ import WebGPUDrawCallComparisonExample from "./examples/webgpu/WebGPUDrawCallCom
 
 import Compare from "./examples/compare/Compare";
 import NavMeshGenerator from "./examples/navmesh-generator/NavMeshGenerator";
+import MossExample from "./examples/moss/MossExample";
 
 function App() {
   const [current, setCurrent] = useState<ExampleId | null>(null);
@@ -51,6 +52,7 @@ function App() {
           </div>
         )}
 
+        {current === "moss" && <MossExample />}
         {current === "lod" && <LodViewer />}
         {current === "spark" && <SparkViewer />}
         {current === "animation-pointer" && <GlbViewer />}

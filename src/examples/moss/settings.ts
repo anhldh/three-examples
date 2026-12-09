@@ -1,0 +1,63 @@
+export interface MossSettings {
+  pause: boolean;
+  autoOrbit: boolean;
+  breeze: number;
+  wetness: number;
+  translucency: number;
+  density: number;
+  sporophytes: boolean;
+  exposure: number;
+  saturation: number;
+  gradeStrength: number;
+  gradeContrast: number;
+  gradeShadows: number;
+  gradeHighlights: number;
+  quality: number;
+  msaa: boolean;
+  ambientOcclusion: boolean;
+  depthOfField: boolean;
+  depthRange: number;
+  aperture: number;
+  fireflies: boolean;
+  fireflyBrightness: number;
+  fireflyLighting: boolean;
+  backgroundLight: boolean;
+  backgroundLightBrightness: number;
+  sunAzimuth: number;
+  sunHeight: number;
+  shadowRadius: number;
+  lod: number;
+  meshlets: boolean;
+}
+
+export const DEFAULT_MOSS_SETTINGS: MossSettings = {
+  pause: false,
+  autoOrbit: true,
+  breeze: 0.35,
+  wetness: 0.3,
+  translucency: 0.75,
+  density: 1,
+  sporophytes: false,
+  exposure: 1.15,
+  saturation: 0.95,
+  gradeStrength: 0.85,
+  gradeContrast: 1.2,
+  gradeShadows: 0.65,
+  gradeHighlights: 0.5,
+  quality: 1,
+  msaa: true,
+  ambientOcclusion: false,
+  depthOfField: true,
+  depthRange: 7,
+  aperture: 22,
+  fireflies: true,
+  fireflyBrightness: 1,
+  fireflyLighting: true,
+  backgroundLight: true,
+  backgroundLightBrightness: 1,
+  sunAzimuth: -55,
+  sunHeight: 10,
+  shadowRadius: 24,
+  lod: 2,
+  meshlets: false,
+};

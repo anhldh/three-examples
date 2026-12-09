@@ -76,6 +76,18 @@ export interface CylinderRegion {
   downHeight: number;
 }
 
+export interface ObstacleBox {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  depth: number;
+  rotationY: number;
+}
+
 export interface ExtractedGeometry {
   positions: Float32Array;
   indices: Uint32Array;
@@ -93,6 +105,7 @@ export interface NavMeshStats {
   tileCount: number;
   polyCount: number;
   prunedPolyCount: number;
+  blockedPolyCount: number;
   triangleCount: number;
   vertexCount: number;
   buildTimeMs: number;
@@ -108,10 +121,161 @@ export interface BuildNavMeshResult {
 
 let recastInitPromise: Promise<void> | null = null;
 
+function getEffectiveBoxHeight(
+  box: ObstacleBox,
+  ch: number,
+  walkableClimb: number,
+): number {
+  const minBlockHeight = (Math.max(0, walkableClimb) + 1.5) * Math.max(0.01, ch);
+  return Math.max(Math.max(0.1, box.height), minBlockHeight);
+}
+
+export function mergeObstacleBoxesIntoGeometry(
+  base: ExtractedGeometry,
+  boxes: ObstacleBox[],
+  ch: number,
+  walkableClimb: number,
+): ExtractedGeometry {
+  if (boxes.length === 0) return base;
+
+  const boxGroup = new THREE.Group();
+  for (const box of boxes) {
+    const effH = getEffectiveBoxHeight(box, ch, walkableClimb);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(
+        Math.max(0.05, box.width),
+        effH,
+        Math.max(0.05, box.depth),
+      ),
+    );
+    mesh.position.set(box.x, box.y + effH * 0.5, box.z);
+    mesh.rotation.y = THREE.MathUtils.degToRad(box.rotationY);
+    boxGroup.add(mesh);
+  }
+
+  try {
+    const boxGeo = extractGeometryFromObject(boxGroup);
+    if (boxGeo.triangleCount === 0) return base;
+
+    const positions = new Float32Array(
+      base.positions.length + boxGeo.positions.length,
+    );
+    positions.set(base.positions, 0);
+    positions.set(boxGeo.positions, base.positions.length);
+
+    const vertexOffset = base.positions.length / 3;
+    const indices = new Uint32Array(
+      base.indices.length + boxGeo.indices.length,
+    );
+    indices.set(base.indices, 0);
+    for (let i = 0; i < boxGeo.indices.length; i++) {
+      indices[base.indices.length + i] = boxGeo.indices[i] + vertexOffset;
+    }
+
+    const boundsMin: [number, number, number] = [
+      Math.min(base.boundsMin[0], boxGeo.boundsMin[0]),
+      Math.min(base.boundsMin[1], boxGeo.boundsMin[1]),
+      Math.min(base.boundsMin[2], boxGeo.boundsMin[2]),
+    ];
+    const boundsMax: [number, number, number] = [
+      Math.max(base.boundsMax[0], boxGeo.boundsMax[0]),
+      Math.max(base.boundsMax[1], boxGeo.boundsMax[1]),
+      Math.max(base.boundsMax[2], boxGeo.boundsMax[2]),
+    ];
+
+    return {
+      positions,
+      indices,
+      meshCount: base.meshCount + boxGeo.meshCount,
+      triangleCount: base.triangleCount + boxGeo.triangleCount,
+      boundsMin,
+      boundsMax,
+      boundsSize: [
+        boundsMax[0] - boundsMin[0],
+        boundsMax[1] - boundsMin[1],
+        boundsMax[2] - boundsMin[2],
+      ],
+    };
+  } finally {
+    disposeObject3D(boxGroup);
+  }
+}
+
+export function disableObstacleBoxPolys(
+  navMesh: NavMesh,
+  boxes: ObstacleBox[],
+  ch: number,
+  walkableClimb: number,
+): number {
+  if (boxes.length === 0) return 0;
+
+  const prepared = boxes.map((b) => {
+    const effH = getEffectiveBoxHeight(b, ch, walkableClimb);
+    const theta = THREE.MathUtils.degToRad(b.rotationY);
+    return {
+      x: b.x,
+      z: b.z,
+      minY: b.y - ch,
+      maxY: b.y + effH + ch * 2,
+      halfW: Math.max(0.05, b.width) * 0.5 + 0.05,
+      halfD: Math.max(0.05, b.depth) * 0.5 + 0.05,
+      cos: Math.cos(theta),
+      sin: Math.sin(theta),
+    };
+  });
+
+  let blocked = 0;
+  const maxTiles = navMesh.getMaxTiles();
+  for (let ti = 0; ti < maxTiles; ti++) {
+    const tile = navMesh.getTile(ti);
+    const header = tile.header();
+    if (!header) continue;
+    const base = navMesh.getPolyRefBase(tile);
+    const polyCount = header.polyCount();
+
+    for (let pi = 0; pi < polyCount; pi++) {
+      const poly = tile.polys(pi);
+      const vc = poly.vertCount();
+      if (vc === 0) continue;
+
+      let cx = 0;
+      let cy = 0;
+      let cz = 0;
+      for (let k = 0; k < vc; k++) {
+        const vi = poly.verts(k) * 3;
+        cx += tile.verts(vi);
+        cy += tile.verts(vi + 1);
+        cz += tile.verts(vi + 2);
+      }
+      cx /= vc;
+      cy /= vc;
+      cz /= vc;
+
+      for (let bi = 0; bi < prepared.length; bi++) {
+        const box = prepared[bi];
+        if (cy < box.minY || cy > box.maxY) continue;
+        const dx = cx - box.x;
+        const dz = cz - box.z;
+        // Inverse of Three.js Y rotation (+theta):
+        // lx = dx * cos(theta) - dz * sin(theta), lz = dx * sin(theta) + dz * cos(theta)
+        const lx = dx * box.cos - dz * box.sin;
+        const lz = dx * box.sin + dz * box.cos;
+        if (Math.abs(lx) <= box.halfW && Math.abs(lz) <= box.halfD) {
+          navMesh.setPolyFlags(base | pi, 0);
+          blocked++;
+          break;
+        }
+      }
+    }
+  }
+  return blocked;
+}
+
 export function inspectNavMesh(
   navMesh: NavMesh,
   mode: "solo" | "tiled",
   buildTimeMs: number,
+  blockedPolyCount = 0,
 ): { binData: Uint8Array; stats: NavMeshStats } {
   const [navPositions, navIndices] = getNavMeshPositionsAndIndices(
     navMesh,
@@ -120,7 +284,7 @@ export function inspectNavMesh(
 
   let tileCount = 0;
   let polyCount = 0;
-  let prunedPolyCount = 0;
+  let disabledPolyCount = 0;
   const maxTiles = navMesh.getMaxTiles();
   for (let i = 0; i < maxTiles; i++) {
     const tile = navMesh.getTile(i);
@@ -132,7 +296,7 @@ export function inspectNavMesh(
       if (tile.polys(p).flags() !== 0) {
         polyCount++;
       } else {
-        prunedPolyCount++;
+        disabledPolyCount++;
       }
     }
   }
@@ -145,7 +309,8 @@ export function inspectNavMesh(
       mode,
       tileCount,
       polyCount,
-      prunedPolyCount,
+      blockedPolyCount,
+      prunedPolyCount: Math.max(0, disabledPolyCount - blockedPolyCount),
       triangleCount: Math.floor(navIndices.length / 3),
       vertexCount: Math.floor(navPositions.length / 3),
       buildTimeMs,
@@ -177,7 +342,12 @@ export function pruneNavMeshAtPoint(
 
     const activeBefore = prevStats.polyCount;
     floodFillPruneNavMesh(navMesh, [nearest.nearestRef]);
-    const updated = inspectNavMesh(navMesh, prevStats.mode, prevStats.buildTimeMs);
+    const updated = inspectNavMesh(
+      navMesh,
+      prevStats.mode,
+      prevStats.buildTimeMs,
+      prevStats.blockedPolyCount,
+    );
     return {
       ...updated,
       removedCount: Math.max(0, activeBefore - updated.stats.polyCount),
@@ -190,6 +360,9 @@ export function pruneNavMeshAtPoint(
 export function restoreAllNavMeshPolys(
   navMesh: NavMesh,
   prevStats: NavMeshStats,
+  boxes: ObstacleBox[] = [],
+  ch = 0.2,
+  walkableClimb = 2,
 ): { binData: Uint8Array; stats: NavMeshStats } {
   const maxTiles = navMesh.getMaxTiles();
   for (let i = 0; i < maxTiles; i++) {
@@ -202,7 +375,8 @@ export function restoreAllNavMeshPolys(
       navMesh.setPolyFlags(base | p, 1);
     }
   }
-  return inspectNavMesh(navMesh, prevStats.mode, prevStats.buildTimeMs);
+  const blocked = disableObstacleBoxPolys(navMesh, boxes, ch, walkableClimb);
+  return inspectNavMesh(navMesh, prevStats.mode, prevStats.buildTimeMs, blocked);
 }
 
 export function ensureRecast(): Promise<void> {
@@ -608,6 +782,7 @@ export async function buildNavMeshFromGeometry(
   geometry: ExtractedGeometry,
   params: NavMeshParams,
   region?: CylinderRegion,
+  obstacleBoxes: ObstacleBox[] = [],
 ): Promise<BuildNavMeshResult> {
   if (geometry.triangleCount === 0) {
     throw new Error("Model không có geometry mesh hợp lệ để tạo NavMesh.");
@@ -615,6 +790,7 @@ export async function buildNavMeshFromGeometry(
 
   const cs = Math.max(0.01, params.cs);
   const ch = Math.max(0.01, params.ch);
+  const walkableClimb = Math.max(0, params.walkableClimb);
   const tileSize = Math.max(0, Math.floor(params.tileSize));
   const isTiled = tileSize > 0;
   const grid = estimateVoxelGrid(geometry.boundsSize, cs, region);
@@ -626,20 +802,27 @@ export async function buildNavMeshFromGeometry(
     );
   }
 
+  const mergedGeometry = mergeObstacleBoxesIntoGeometry(
+    geometry,
+    obstacleBoxes,
+    ch,
+    walkableClimb,
+  );
+
   const minY = region ? region.centerY - Math.max(0, region.downHeight) : 0;
   const rawMaxY = region ? region.centerY + Math.max(0, region.upHeight) : 0;
   const maxY = Math.max(minY + 0.1, rawMaxY);
 
   const targetGeometry = region?.enabled
     ? clipGeometryToCylinder(
-        geometry,
+        mergedGeometry,
         region.centerX,
         region.centerZ,
         region.radius,
         minY,
         maxY,
       )
-    : geometry;
+    : mergedGeometry;
 
   if (targetGeometry.triangleCount === 0) {
     throw new Error(
@@ -671,7 +854,7 @@ export async function buildNavMeshFromGeometry(
     borderSize: Math.max(0, params.borderSize),
     walkableSlopeAngle: Math.max(0, Math.min(89, params.walkableSlopeAngle)),
     walkableHeight: Math.max(0, params.walkableHeight),
-    walkableClimb: Math.max(0, params.walkableClimb),
+    walkableClimb,
     walkableRadius: Math.max(0, params.walkableRadius),
     maxEdgeLen: Math.max(0, params.maxEdgeLen),
     maxSimplificationError: Math.max(0, params.maxSimplificationError),
@@ -714,10 +897,17 @@ export async function buildNavMeshFromGeometry(
   }
 
   const navMesh = result.navMesh;
+  const blockedPolyCount = disableObstacleBoxPolys(
+    navMesh,
+    obstacleBoxes,
+    ch,
+    walkableClimb,
+  );
   const { binData, stats } = inspectNavMesh(
     navMesh,
     isTiled ? "tiled" : "solo",
     buildTimeMs,
+    blockedPolyCount,
   );
 
   if (stats.triangleCount === 0) {

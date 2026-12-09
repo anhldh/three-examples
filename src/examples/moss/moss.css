@@ -1,0 +1,302 @@
+.moss-page {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #25291e;
+  color: #e5e7ce;
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.moss-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+}
+
+.moss-page canvas:active {
+  cursor: grabbing;
+}
+
+.moss-header {
+  position: absolute;
+  z-index: 2;
+  top: 22px;
+  left: 26px;
+  letter-spacing: 0.16em;
+  pointer-events: none;
+  text-shadow: 0 1px 12px #14201099;
+}
+
+.moss-header-title {
+  font-weight: 700;
+  color: #e5e7ce;
+}
+
+.moss-header-sub {
+  margin: 6px 0 0;
+  color: #d4d9b5aa;
+  letter-spacing: normal;
+}
+
+.moss-status {
+  position: absolute;
+  z-index: 3;
+  inset: 50% 24px auto;
+  transform: translateY(-50%);
+  text-align: center;
+  pointer-events: none;
+  letter-spacing: 0.05em;
+  color: #e5e7ce;
+  text-shadow: 0 1px 12px #142010cc;
+}
+
+.moss-focus-mark {
+  position: absolute;
+  z-index: 2;
+  width: 26px;
+  height: 26px;
+  margin: -13px 0 0 -13px;
+  border: 1px solid #eef1d899;
+  border-radius: 50%;
+  pointer-events: none;
+  transition: opacity 0.4s;
+}
+
+.moss-panel {
+  position: absolute;
+  z-index: 3;
+  top: 20px;
+  right: 24px;
+  width: 256px;
+  max-height: calc(100% - 178px);
+  display: flex;
+  flex-direction: column;
+  background: #242b21ed;
+  border: 1px solid rgba(208, 216, 188, 0.14);
+  border-radius: 4px;
+  color: #d0d8bc;
+  font-size: 11px;
+  text-transform: uppercase;
+  box-shadow: 0 8px 24px rgba(10, 14, 9, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.moss-panel-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: #30392ade;
+  color: #e0e6ce;
+  font: inherit;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.moss-panel-toggle:hover {
+  background: #3a4533;
+}
+
+.moss-panel-body {
+  overflow-y: auto;
+  padding: 4px 0 6px;
+}
+
+.moss-folder {
+  border-top: 1px solid rgba(208, 216, 188, 0.09);
+}
+
+.moss-folder-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  background: transparent;
+  color: #e0e6ce;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  text-align: left;
+}
+
+.moss-folder-header:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.moss-folder-body {
+  padding: 2px 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.moss-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.moss-row-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.moss-row-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.moss-label {
+  color: #d0d8bc;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.moss-value {
+  color: #c8dc9d;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.moss-range {
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  accent-color: #9cb963;
+  cursor: pointer;
+}
+
+.moss-checkbox {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: #9cb963;
+  cursor: pointer;
+}
+
+.moss-select {
+  background: #3d4933;
+  color: #c8dc9d;
+  border: 1px solid rgba(208, 216, 188, 0.16);
+  border-radius: 3px;
+  padding: 2px 6px;
+  font: inherit;
+  font-size: 10px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.moss-select:hover {
+  background: #4b5a3c;
+}
+
+.moss-button {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid rgba(208, 216, 188, 0.16);
+  border-radius: 3px;
+  background: #3d4933;
+  color: #e0e6ce;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.moss-button:hover {
+  background: #4b5a3c;
+}
+
+.moss-perf {
+  position: absolute;
+  z-index: 2;
+  right: 24px;
+  bottom: 20px;
+  width: 256px;
+  padding: 8px 10px;
+  background: #242b21ed;
+  border: 1px solid rgba(208, 216, 188, 0.14);
+  border-radius: 4px;
+  color: #d0d8bc;
+  font-size: 10px;
+  text-transform: uppercase;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(10, 14, 9, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.moss-perf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(208, 216, 188, 0.1);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #e0e6ce;
+}
+
+.moss-perf-api {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #3d4933;
+  color: #c8dc9d;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+}
+
+.moss-perf-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 10px;
+}
+
+.moss-perf-cell {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.moss-perf-key {
+  color: #9ba789;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+}
+
+.moss-perf-val {
+  color: #e0e6ce;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.moss-perf-good {
+  color: #c8dc9d;
+}
+
+.moss-perf-warn {
+  color: #e6c86e;
+}
+
+.moss-perf-low {
+  color: #e88073;
+}

@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, type ComponentRef } from "react";
 import { useThree, type ThreeEvent } from "@react-three/fiber";
-import { Environment, Grid, Line, OrbitControls } from "@react-three/drei";
+import {
+  Edges,
+  Environment,
+  Grid,
+  Line,
+  OrbitControls,
+} from "@react-three/drei";
 import * as THREE from "three";
 import {
   DebugDrawerUtils,
@@ -12,6 +18,7 @@ import {
   ACTIVE_POLY_FLAGS,
   type CylinderRegion,
   type NavMeshIntermediates,
+  type ObstacleBox,
 } from "./recastUtils";
 
 export interface NavMeshSceneProps {
@@ -23,6 +30,12 @@ export interface NavMeshSceneProps {
   region: CylinderRegion;
   pickCenterEnabled: boolean;
   onPickRegionCenter: (point: THREE.Vector3) => void;
+  obstacleBoxes: ObstacleBox[];
+  selectedBoxId: string | null;
+  showBoxes: boolean;
+  placeBoxEnabled: boolean;
+  onPlaceBox: (point: THREE.Vector3) => void;
+  onSelectBox: (id: string) => void;
   showModel: boolean;
   modelOpacity: number;
   showNavMesh: boolean;
@@ -451,6 +464,57 @@ function PathPreview({
   );
 }
 
+function ObstacleBoxesOverlay({
+  boxes,
+  selectedBoxId,
+  selectable,
+  onSelectBox,
+}: {
+  boxes: ObstacleBox[];
+  selectedBoxId: string | null;
+  selectable: boolean;
+  onSelectBox: (id: string) => void;
+}) {
+  return (
+    <group>
+      {boxes.map((box) => {
+        const isSelected = box.id === selectedBoxId;
+        const w = Math.max(0.05, box.width);
+        const h = Math.max(0.1, box.height);
+        const d = Math.max(0.05, box.depth);
+        return (
+          <mesh
+            key={box.id}
+            position={[box.x, box.y + h * 0.5, box.z]}
+            rotation={[0, THREE.MathUtils.degToRad(box.rotationY), 0]}
+            renderOrder={7}
+            raycast={selectable ? undefined : noopRaycast}
+            onClick={
+              selectable
+                ? (e) => {
+                    if (e.delta > 4) return;
+                    e.stopPropagation();
+                    onSelectBox(box.id);
+                  }
+                : undefined
+            }
+          >
+            <boxGeometry args={[w, h, d]} />
+            <meshStandardMaterial
+              color={isSelected ? "#fb7185" : "#e11d48"}
+              transparent
+              opacity={isSelected ? 0.55 : 0.38}
+              roughness={0.5}
+              depthWrite={false}
+            />
+            <Edges color={isSelected ? "#fff1f2" : "#fda4af"} />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
 export function NavMeshScene({
   modelObject,
   modelRadius,
@@ -460,6 +524,12 @@ export function NavMeshScene({
   region,
   pickCenterEnabled,
   onPickRegionCenter,
+  obstacleBoxes,
+  selectedBoxId,
+  showBoxes,
+  placeBoxEnabled,
+  onPlaceBox,
+  onSelectBox,
   showModel,
   modelOpacity,
   showNavMesh,
@@ -482,10 +552,18 @@ export function NavMeshScene({
   }, [modelObject, modelOpacity]);
 
   const handleModelClick = (e: ThreeEvent<MouseEvent>) => {
-    if (!pickCenterEnabled || e.delta > 4) return;
-    e.stopPropagation();
-    onPickRegionCenter(e.point.clone());
+    if (e.delta > 4) return;
+    if (pickCenterEnabled) {
+      e.stopPropagation();
+      onPickRegionCenter(e.point.clone());
+    } else if (placeBoxEnabled) {
+      e.stopPropagation();
+      onPlaceBox(e.point.clone());
+    }
   };
+
+  const boxesSelectable =
+    !pickCenterEnabled && !placeBoxEnabled && !navMeshClickEnabled;
 
   const markerRadius = Math.max(0.08, Math.min(0.4, modelRadius * 0.018));
 
@@ -522,6 +600,15 @@ export function NavMeshScene({
 
       {region.enabled && (
         <RegionCylinderOverlay region={region} markerRadius={markerRadius} />
+      )}
+
+      {showBoxes && obstacleBoxes.length > 0 && (
+        <ObstacleBoxesOverlay
+          boxes={obstacleBoxes}
+          selectedBoxId={selectedBoxId}
+          selectable={boxesSelectable}
+          onSelectBox={onSelectBox}
+        />
       )}
 
       {navMesh && (
