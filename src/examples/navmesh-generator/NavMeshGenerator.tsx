@@ -20,6 +20,7 @@ import {
   buildNavMeshFromGeometry,
   createSampleScene,
   DEFAULT_NAVMESH_PARAMS,
+  DEFAULT_SIMPLE_NAVMESH_CONFIG,
   disposeNavMeshIntermediates,
   disposeObject3D,
   downloadNavMeshBin,
@@ -28,6 +29,7 @@ import {
   estimateVoxelGrid,
   extractGeometryFromObject,
   pruneNavMeshAtPoint,
+  resolveSimpleNavMeshParams,
   restoreAllNavMeshPolys,
   type CylinderRegion,
   type ExtractedGeometry,
@@ -35,6 +37,8 @@ import {
   type NavMeshParams,
   type NavMeshStats,
   type ObstacleBox,
+  type SimpleNavMeshConfig,
+  type SimpleNavMeshQuality,
 } from "./recastUtils";
 import "./navmesh-generator.css";
 
@@ -74,7 +78,7 @@ const EMPTY_PATH: PathTestState = {
 };
 
 const DEFAULT_REGION: CylinderRegion = {
-  enabled: false,
+  enabled: true,
   centerX: 0,
   centerY: 0,
   centerZ: 0,
@@ -85,7 +89,7 @@ const DEFAULT_REGION: CylinderRegion = {
 
 function createDefaultRegion(
   geometry: ExtractedGeometry,
-  autoEnable: boolean,
+  enabled = true,
 ): CylinderRegion {
   const centerX = Number(
     ((geometry.boundsMin[0] + geometry.boundsMax[0]) * 0.5).toFixed(2),
@@ -97,21 +101,17 @@ function createDefaultRegion(
   const centerY = spansZeroY
     ? 0
     : Number(((geometry.boundsMin[1] + geometry.boundsMax[1]) * 0.5).toFixed(2));
-  const halfMax = Math.max(geometry.boundsSize[0], geometry.boundsSize[2]) * 0.5;
-  const radius = Number(
-    Math.max(2, Math.min(halfMax, autoEnable ? 30 : Math.min(30, halfMax * 0.6))).toFixed(1),
-  );
+  const halfDiag =
+    Math.hypot(geometry.boundsSize[0], geometry.boundsSize[2]) * 0.5;
+  const snappedRadius = Math.ceil(halfDiag * 2) / 2;
+  const radius = Math.max(2, Math.min(30, snappedRadius));
   const aboveSpan = Math.max(1, geometry.boundsMax[1] - centerY + 0.5);
   const belowSpan = Math.max(1, centerY - geometry.boundsMin[1] + 0.5);
-  const upHeight = Number(
-    Math.max(1, Math.min(autoEnable ? 15 : 20, aboveSpan)).toFixed(1),
-  );
-  const downHeight = Number(
-    Math.max(1, Math.min(autoEnable ? 5 : 10, belowSpan)).toFixed(1),
-  );
+  const upHeight = Number(Math.max(1, Math.min(20, aboveSpan)).toFixed(1));
+  const downHeight = Number(Math.max(1, Math.min(10, belowSpan)).toFixed(1));
 
   return {
-    enabled: autoEnable,
+    enabled,
     centerX,
     centerY,
     centerZ,
@@ -120,6 +120,30 @@ function createDefaultRegion(
     downHeight,
   };
 }
+
+type ConfigMode = "simple" | "advanced";
+
+const SIMPLE_QUALITY_OPTIONS: Array<{
+  value: SimpleNavMeshQuality;
+  label: string;
+  hint: string;
+}> = [
+  {
+    value: "fast",
+    label: "Nhanh",
+    hint: "Tạo nhanh, nhẹ — phù hợp không gian rộng hoặc xem thử (ô 0.3m).",
+  },
+  {
+    value: "balanced",
+    label: "Cân bằng",
+    hint: "Mặc định — cân bằng tốt giữa tốc độ và độ chính xác (ô 0.2m).",
+  },
+  {
+    value: "fine",
+    label: "Chi tiết",
+    hint: "Mịn và bám sát lối hẹp / cầu thang — tạo chậm hơn (ô 0.1m).",
+  },
+];
 
 type NumericParamKey = Exclude<keyof NavMeshParams, "keepIntermediates">;
 
@@ -196,6 +220,10 @@ function nextFrame(): Promise<void> {
 
 export default function NavMeshGenerator() {
   const [model, setModel] = useState<LoadedModel | null>(null);
+  const [configMode, setConfigMode] = useState<ConfigMode>("simple");
+  const [simpleConfig, setSimpleConfig] = useState<SimpleNavMeshConfig>(
+    DEFAULT_SIMPLE_NAVMESH_CONFIG,
+  );
   const [params, setParams] = useState<NavMeshParams>(DEFAULT_NAVMESH_PARAMS);
   const [region, setRegion] = useState<CylinderRegion>(DEFAULT_REGION);
   const [pickCenterEnabled, setPickCenterEnabled] = useState(false);
@@ -403,7 +431,7 @@ export default function NavMeshGenerator() {
       return;
     }
 
-    const nextRegion = createDefaultRegion(geometry, false);
+    const nextRegion = createDefaultRegion(geometry, true);
     replaceModel({
       name: "sample-room",
       object: sampleObj,
@@ -411,11 +439,16 @@ export default function NavMeshGenerator() {
       radius,
       isSample: true,
     });
+    setSimpleConfig(DEFAULT_SIMPLE_NAVMESH_CONFIG);
     setParams(DEFAULT_NAVMESH_PARAMS);
     setRegion(nextRegion);
     setPickCenterEnabled(false);
-    await runBuild(geometry, DEFAULT_NAVMESH_PARAMS, nextRegion, []);
-  }, [replaceModel, runBuild]);
+    const buildRegion =
+      configMode === "simple"
+        ? { ...nextRegion, unlimitedHeight: true }
+        : nextRegion;
+    await runBuild(geometry, DEFAULT_NAVMESH_PARAMS, buildRegion, []);
+  }, [configMode, replaceModel, runBuild]);
 
   // Initial load of built-in sample scene + cleanup on unmount
   useEffect(() => {
@@ -431,9 +464,11 @@ export default function NavMeshGenerator() {
         const sampleObj = createSampleScene();
         const geometry = extractGeometryFromObject(sampleObj);
         const radius = getBoundingRadius(sampleObj);
+        const initialRegion = createDefaultRegion(geometry, true);
         const result = await buildNavMeshFromGeometry(
           geometry,
           DEFAULT_NAVMESH_PARAMS,
+          { ...initialRegion, unlimitedHeight: true },
         );
 
         if (cancelled || seq !== res.loadSeq) {
@@ -459,7 +494,7 @@ export default function NavMeshGenerator() {
           radius,
           isSample: true,
         });
-        setRegion(createDefaultRegion(geometry, false));
+        setRegion(initialRegion);
         setGenerated({
           ...result,
           version: 0,
@@ -544,8 +579,8 @@ export default function NavMeshGenerator() {
           geometry.boundsSize,
           DEFAULT_NAVMESH_PARAMS.cs,
         );
-        const autoEnableCircle = fullGrid.cells > 4_000_000;
-        const nextRegion = createDefaultRegion(geometry, autoEnableCircle);
+        const isLargeModel = fullGrid.cells > 4_000_000;
+        const nextRegion = createDefaultRegion(geometry, true);
 
         replaceModel({
           name: displayName,
@@ -558,9 +593,9 @@ export default function NavMeshGenerator() {
         setPickCenterEnabled(false);
 
         setStatusText(
-          autoEnableCircle
-            ? `Đã tải ${displayName} — model rộng, đã bật sẵn hình trụ R=${nextRegion.radius}m (lên +${nextRegion.upHeight}m, xuống -${nextRegion.downHeight}m). Chỉnh vùng rồi bấm "Sinh NavMesh"`
-            : `Đã tải ${displayName} (${geometry.triangleCount.toLocaleString()} tris) — bấm "Sinh NavMesh"`,
+          isLargeModel
+            ? `Đã tải ${displayName} — model rộng, vùng sinh mặc định R=${nextRegion.radius}m. Chỉnh bán kính/tâm rồi bấm "Sinh NavMesh"`
+            : `Đã tải ${displayName} (${geometry.triangleCount.toLocaleString()} tris) — vùng R=${nextRegion.radius}m, bấm "Sinh NavMesh"`,
         );
       } catch (err) {
         if (seq !== res.loadSeq) return;
@@ -629,8 +664,51 @@ export default function NavMeshGenerator() {
     handleFile(e.dataTransfer.files?.[0]);
   };
 
+  const handleConfigModeChange = (nextMode: ConfigMode) => {
+    setConfigMode(nextMode);
+    if (nextMode === "simple") {
+      setPlaceBoxEnabled(false);
+    }
+  };
+
+  const updateSimpleConfig = (patch: Partial<SimpleNavMeshConfig>) => {
+    const next = { ...simpleConfig, ...patch };
+    setSimpleConfig(next);
+    setParams(
+      resolveSimpleNavMeshParams(next, model?.geometry.boundsSize, region),
+    );
+  };
+
+  const handleResetConfig = () => {
+    if (configMode === "simple") {
+      setSimpleConfig(DEFAULT_SIMPLE_NAVMESH_CONFIG);
+      setParams(
+        resolveSimpleNavMeshParams(
+          DEFAULT_SIMPLE_NAVMESH_CONFIG,
+          model?.geometry.boundsSize,
+          region,
+        ),
+      );
+    } else {
+      setParams(DEFAULT_NAVMESH_PARAMS);
+    }
+  };
+
   const handleGenerate = () => {
     if (!model || isGenerating) return;
+    if (configMode === "simple") {
+      const simpleRegion: CylinderRegion = {
+        ...region,
+        unlimitedHeight: true,
+      };
+      const resolved = resolveSimpleNavMeshParams(
+        simpleConfig,
+        model.geometry.boundsSize,
+        simpleRegion,
+      );
+      void runBuild(model.geometry, resolved, simpleRegion, []);
+      return;
+    }
     void runBuild(model.geometry, params, region, obstacleBoxes);
   };
 
@@ -883,9 +961,10 @@ export default function NavMeshGenerator() {
 
   const maxRegionRadius = useMemo(() => {
     if (!model) return 100;
-    const halfMax =
-      Math.max(model.geometry.boundsSize[0], model.geometry.boundsSize[2]) * 0.5;
-    return Math.max(10, Math.ceil(halfMax));
+    const halfDiag =
+      Math.hypot(model.geometry.boundsSize[0], model.geometry.boundsSize[2]) *
+      0.5;
+    return Math.max(10, Math.ceil(halfDiag));
   }, [model]);
 
   const maxRegionHeight = useMemo(() => {
@@ -898,6 +977,30 @@ export default function NavMeshGenerator() {
     gridEstimate !== null &&
     gridEstimate.cells > (isTiled ? 4_000_000 : 1_000_000);
 
+  const activeQualityMeta =
+    SIMPLE_QUALITY_OPTIONS.find((opt) => opt.value === simpleConfig.quality) ??
+    SIMPLE_QUALITY_OPTIONS[1];
+
+  const isAdvanced = configMode === "advanced";
+  const displayRegion = useMemo<CylinderRegion>(() => {
+    if (isAdvanced) return region;
+    if (!model) return { ...region, unlimitedHeight: true };
+    const pad = 0.5;
+    const minY = Math.min(
+      region.centerY - 1,
+      model.geometry.boundsMin[1] - pad,
+    );
+    const maxY = Math.max(
+      region.centerY + 1,
+      model.geometry.boundsMax[1] + pad,
+    );
+    return {
+      ...region,
+      upHeight: Math.max(0.5, maxY - region.centerY),
+      downHeight: Math.max(0.5, region.centerY - minY),
+      unlimitedHeight: true,
+    };
+  }, [isAdvanced, model, region]);
   const busy = isLoadingModel || isGenerating;
 
   return (
@@ -950,20 +1053,20 @@ export default function NavMeshGenerator() {
             navMesh={generated?.navMesh ?? null}
             navMeshVersion={generated?.version ?? 0}
             intermediates={generated?.intermediates ?? null}
-            region={region}
+            region={displayRegion}
             pickCenterEnabled={pickCenterEnabled}
             onPickRegionCenter={handlePickRegionCenter}
             obstacleBoxes={obstacleBoxes}
             selectedBoxId={selectedBoxId}
-            showBoxes={showBoxes}
-            placeBoxEnabled={placeBoxEnabled}
+            showBoxes={isAdvanced && showBoxes}
+            placeBoxEnabled={isAdvanced && placeBoxEnabled}
             onPlaceBox={handlePlaceBox}
             onSelectBox={setSelectedBoxId}
             showModel={showModel}
             modelOpacity={modelOpacity}
             showNavMesh={showNavMesh}
             showWireframe={showWireframe}
-            showHeightfield={showHeightfield}
+            showHeightfield={isAdvanced && showHeightfield}
             navMeshOpacity={navMeshOpacity}
             showGrid={showGrid}
             navMeshClickEnabled={pruneModeEnabled || pathTestEnabled}
@@ -1053,475 +1156,705 @@ export default function NavMeshGenerator() {
             )}
           </section>
 
-          {/* 2. Decor / Obstacle Boxes */}
+          {/* 2. NavMesh Generation Config */}
           <section className="nm-section">
             <div className="nm-section-head">
-              <span className="nm-section-title">
-                2. Vật cản / Decor Box ({obstacleBoxes.length})
-              </span>
-              {obstacleBoxes.length > 0 && (
-                <button
-                  type="button"
-                  className="nm-btn nm-btn-ghost"
-                  onClick={() => {
-                    setObstacleBoxes([]);
-                    setSelectedBoxId(null);
-                  }}
-                >
-                  Xóa hết
-                </button>
-              )}
-            </div>
-
-            <div className="nm-row">
-              <button
-                type="button"
-                className={`nm-btn${placeBoxEnabled ? " nm-btn-rose-active" : ""}`}
-                style={{ flex: 1 }}
-                disabled={!model}
-                onClick={() => {
-                  setPlaceBoxEnabled((v) => {
-                    const next = !v;
-                    if (next) {
-                      setPickCenterEnabled(false);
-                      setPruneModeEnabled(false);
-                      setPathTestEnabled(false);
-                      setShowBoxes(true);
-                      setStatusText(
-                        "Click lên mặt sàn model để đặt Box vật cản (click nút này lần nữa để dừng)",
-                      );
-                    }
-                    return next;
-                  });
-                }}
-              >
-                {placeBoxEnabled ? "Đang đặt Box (dừng)" : "Click sàn đặt Box"}
-              </button>
-              <button
-                type="button"
-                className="nm-btn"
-                disabled={!model}
-                onClick={handleAddQuickBox}
-              >
-                + Thêm
-              </button>
-            </div>
-
-            {obstacleBoxes.length > 0 && (
-              <div className="nm-box-list">
-                {obstacleBoxes.map((box) => (
-                  <div
-                    key={box.id}
-                    className={`nm-box-item${box.id === selectedBoxId ? " selected" : ""}`}
-                    onClick={() => setSelectedBoxId(box.id)}
-                  >
-                    <span>
-                      {box.name} ({box.width}×{box.height}×{box.depth}m)
-                    </span>
-                    <button
-                      type="button"
-                      className="nm-btn nm-btn-ghost"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeBox(box.id);
-                      }}
-                      title="Xóa box này"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {selectedBox && (
-              <div className="nm-box-editor">
-                <div className="nm-field-grid-3">
-                  <label className="nm-field">
-                    <span className="nm-field-label">Rộng (W)</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.1}
-                      min={0.1}
-                      value={selectedBox.width}
-                      onChange={(e) =>
-                        updateSelectedBox("width", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="nm-field">
-                    <span className="nm-field-label">Cao (H)</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.1}
-                      min={0.1}
-                      value={selectedBox.height}
-                      onChange={(e) =>
-                        updateSelectedBox("height", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label className="nm-field">
-                    <span className="nm-field-label">Sâu (D)</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.1}
-                      min={0.1}
-                      value={selectedBox.depth}
-                      onChange={(e) =>
-                        updateSelectedBox("depth", e.target.value)
-                      }
-                    />
-                  </label>
-                </div>
-
-                <div className="nm-field-grid-3">
-                  <label className="nm-field">
-                    <span className="nm-field-label">X</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.2}
-                      value={selectedBox.x}
-                      onChange={(e) => updateSelectedBox("x", e.target.value)}
-                    />
-                  </label>
-                  <label className="nm-field">
-                    <span className="nm-field-label">Đáy Y</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.2}
-                      value={selectedBox.y}
-                      onChange={(e) => updateSelectedBox("y", e.target.value)}
-                    />
-                  </label>
-                  <label className="nm-field">
-                    <span className="nm-field-label">Z</span>
-                    <input
-                      type="number"
-                      className="nm-input"
-                      step={0.2}
-                      value={selectedBox.z}
-                      onChange={(e) => updateSelectedBox("z", e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <label className="nm-slider-row">
-                  <span className="nm-meta-row">
-                    <span>Xoay Y</span>
-                    <span>{selectedBox.rotationY}°</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={180}
-                    step={5}
-                    value={selectedBox.rotationY}
-                    onChange={(e) =>
-                      updateSelectedBox("rotationY", e.target.value)
-                    }
-                  />
-                </label>
-              </div>
-            )}
-
-            <div className="nm-upload-sub">
-              Đặt box đại diện cho decor/tủ/bàn rồi bấm <b>Sinh NavMesh</b> để
-              đục lỗ tránh vật cản.
-            </div>
-          </section>
-
-          {/* 3. NavMesh Generation Config */}
-          <section className="nm-section">
-            <div className="nm-section-head">
-              <span className="nm-section-title">
-                3. NavMesh Generation Config
-              </span>
+              <span className="nm-section-title">2. Cấu hình NavMesh</span>
               <button
                 type="button"
                 className="nm-btn nm-btn-ghost"
-                onClick={() => setParams(DEFAULT_NAVMESH_PARAMS)}
+                onClick={handleResetConfig}
               >
                 Reset
               </button>
             </div>
 
-            {/* Vùng sinh hình trụ */}
-            <div className="nm-region-box">
-              <label className="nm-check">
-                <input
-                  type="checkbox"
-                  checked={region.enabled}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setRegion((prev) => ({ ...prev, enabled: checked }));
-                    if (!checked) setPickCenterEnabled(false);
-                  }}
-                />
-                <span>Giới hạn vùng sinh (Hình trụ)</span>
-              </label>
+            <div className="nm-segmented" role="group" aria-label="Chế độ cấu hình">
+              <button
+                type="button"
+                aria-pressed={configMode === "simple"}
+                onClick={() => handleConfigModeChange("simple")}
+              >
+                Đơn giản
+              </button>
+              <button
+                type="button"
+                aria-pressed={configMode === "advanced"}
+                onClick={() => handleConfigModeChange("advanced")}
+              >
+                Nâng cao
+              </button>
+            </div>
 
-              {region.enabled && (
-                <>
-                  <div className="nm-slider-row">
-                    <span className="nm-meta-row">
-                      <span>Bán kính (m)</span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        style={{ width: 76, textAlign: "right", padding: "3px 6px" }}
-                        min={0.5}
-                        step={0.5}
-                        value={region.radius}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v > 0) {
-                            setRegion((prev) => ({ ...prev, radius: v }));
-                          }
-                        }}
-                      />
-                    </span>
-                    <input
-                      type="range"
-                      min={1}
-                      max={Math.max(maxRegionRadius, region.radius)}
-                      step={0.5}
-                      value={region.radius}
-                      onChange={(e) =>
-                        setRegion((prev) => ({
-                          ...prev,
-                          radius: Number(e.target.value),
-                        }))
-                      }
-                    />
+            {!isAdvanced ? (
+              <>
+                <div className="nm-field">
+                  <span className="nm-field-label">
+                    <span>Độ chi tiết lưới</span>
+                  </span>
+                  <div
+                    className="nm-segmented nm-segmented-3"
+                    role="group"
+                    aria-label="Độ chi tiết lưới"
+                  >
+                    {SIMPLE_QUALITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={simpleConfig.quality === opt.value}
+                        onClick={() =>
+                          updateSimpleConfig({ quality: opt.value })
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
                   </div>
+                  <span className="nm-simple-hint">
+                    {activeQualityMeta.hint}
+                  </span>
+                </div>
 
-                  <div className="nm-slider-row">
-                    <span className="nm-meta-row">
-                      <span>
-                        Hướng lên (+Y · đỉnh{" "}
-                        {(region.centerY + region.upHeight).toFixed(1)} m)
+                <label className="nm-slider-row">
+                  <span className="nm-meta-row">
+                    <span>Khoảng cách né tường</span>
+                    <span className="nm-meta-val">
+                      {simpleConfig.agentRadius.toFixed(2)} m
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={simpleConfig.agentRadius}
+                    onChange={(e) =>
+                      updateSimpleConfig({
+                        agentRadius: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="nm-slider-row">
+                  <span className="nm-meta-row">
+                    <span>Độ cao bậc bước tối đa</span>
+                    <span className="nm-meta-val">
+                      {simpleConfig.maxStepHeight.toFixed(2)} m
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={simpleConfig.maxStepHeight}
+                    onChange={(e) =>
+                      updateSimpleConfig({
+                        maxStepHeight: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+
+                <label className="nm-slider-row">
+                  <span className="nm-meta-row">
+                    <span>Độ dốc tối đa</span>
+                    <span className="nm-meta-val">
+                      {simpleConfig.maxSlopeAngle}°
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={15}
+                    max={75}
+                    step={5}
+                    value={simpleConfig.maxSlopeAngle}
+                    onChange={(e) =>
+                      updateSimpleConfig({
+                        maxSlopeAngle: Number(e.target.value),
+                      })
+                    }
+                  />
+                </label>
+
+                <div className="nm-region-box">
+                  <label className="nm-check">
+                    <input
+                      type="checkbox"
+                      checked={region.enabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setRegion((prev) => ({ ...prev, enabled: checked }));
+                        if (!checked) setPickCenterEnabled(false);
+                      }}
+                    />
+                    <span>Giới hạn khu vực tạo</span>
+                  </label>
+
+                  {region.enabled && (
+                    <>
+                      <div className="nm-slider-row">
+                        <span className="nm-meta-row">
+                          <span>Bán kính (m)</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            style={{
+                              width: 76,
+                              textAlign: "right",
+                              padding: "3px 6px",
+                            }}
+                            min={0.5}
+                            step={0.5}
+                            value={region.radius}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v > 0) {
+                                setRegion((prev) => ({ ...prev, radius: v }));
+                              }
+                            }}
+                          />
+                        </span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={Math.max(maxRegionRadius, region.radius)}
+                          step={0.5}
+                          value={region.radius}
+                          onChange={(e) =>
+                            setRegion((prev) => ({
+                              ...prev,
+                              radius: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="nm-row">
+                        <button
+                          type="button"
+                          className={`nm-btn${pickCenterEnabled ? " nm-btn-active" : ""}`}
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            setPickCenterEnabled((v) => {
+                              const next = !v;
+                              if (next) {
+                                setPlaceBoxEnabled(false);
+                                setPruneModeEnabled(false);
+                                setPathTestEnabled(false);
+                                setStatusText(
+                                  "Click lên bề mặt model để đặt tâm khu vực",
+                                );
+                              }
+                              return next;
+                            });
+                          }}
+                        >
+                          {pickCenterEnabled
+                            ? "Đang chọn tâm…"
+                            : "Click model đặt tâm"}
+                        </button>
+                        <button
+                          type="button"
+                          className="nm-btn"
+                          onClick={handleResetRegionCenter}
+                          disabled={!model}
+                        >
+                          Về tâm
+                        </button>
+                      </div>
+
+                      <span className="nm-simple-hint">
+                        Chỉ giới hạn theo bán kính (chiều cao không giới hạn).
                       </span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        style={{ width: 70, textAlign: "right", padding: "3px 6px" }}
-                        min={0}
-                        step={0.5}
-                        value={region.upHeight}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v >= 0) {
-                            setRegion((prev) => ({ ...prev, upHeight: v }));
-                          }
-                        }}
-                      />
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Vật cản / Decor Boxes */}
+                <div className="nm-obstacle-box">
+                  <div className="nm-section-head">
+                    <span className="nm-sub-title">
+                      Vật cản / Decor Box ({obstacleBoxes.length})
                     </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(maxRegionHeight, region.upHeight)}
-                      step={0.5}
-                      value={region.upHeight}
-                      onChange={(e) =>
-                        setRegion((prev) => ({
-                          ...prev,
-                          upHeight: Number(e.target.value),
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="nm-slider-row">
-                    <span className="nm-meta-row">
-                      <span>
-                        Hướng xuống (-Y · đáy{" "}
-                        {(region.centerY - region.downHeight).toFixed(1)} m)
-                      </span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        style={{ width: 70, textAlign: "right", padding: "3px 6px" }}
-                        min={0}
-                        step={0.5}
-                        value={region.downHeight}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v >= 0) {
-                            setRegion((prev) => ({ ...prev, downHeight: v }));
-                          }
+                    {obstacleBoxes.length > 0 && (
+                      <button
+                        type="button"
+                        className="nm-btn nm-btn-ghost"
+                        onClick={() => {
+                          setObstacleBoxes([]);
+                          setSelectedBoxId(null);
                         }}
-                      />
-                    </span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={Math.max(maxRegionHeight, region.downHeight)}
-                      step={0.5}
-                      value={region.downHeight}
-                      onChange={(e) =>
-                        setRegion((prev) => ({
-                          ...prev,
-                          downHeight: Number(e.target.value),
-                        }))
-                      }
-                    />
-                  </div>
-
-                  <div className="nm-field-grid-3">
-                    <label className="nm-field">
-                      <span className="nm-field-label">Tâm X</span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        step={0.5}
-                        value={region.centerX}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            setRegion((prev) => ({ ...prev, centerX: v }));
-                          }
-                        }}
-                      />
-                    </label>
-                    <label className="nm-field">
-                      <span className="nm-field-label">Tâm Y</span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        step={0.5}
-                        value={region.centerY}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            setRegion((prev) => ({ ...prev, centerY: v }));
-                          }
-                        }}
-                      />
-                    </label>
-                    <label className="nm-field">
-                      <span className="nm-field-label">Tâm Z</span>
-                      <input
-                        type="number"
-                        className="nm-input"
-                        step={0.5}
-                        value={region.centerZ}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v)) {
-                            setRegion((prev) => ({ ...prev, centerZ: v }));
-                          }
-                        }}
-                      />
-                    </label>
+                      >
+                        Xóa hết
+                      </button>
+                    )}
                   </div>
 
                   <div className="nm-row">
                     <button
                       type="button"
-                      className={`nm-btn${pickCenterEnabled ? " nm-btn-active" : ""}`}
+                      className={`nm-btn${placeBoxEnabled ? " nm-btn-rose-active" : ""}`}
                       style={{ flex: 1 }}
+                      disabled={!model}
                       onClick={() => {
-                        setPickCenterEnabled((v) => {
+                        setPlaceBoxEnabled((v) => {
                           const next = !v;
                           if (next) {
-                            setPlaceBoxEnabled(false);
+                            setPickCenterEnabled(false);
                             setPruneModeEnabled(false);
                             setPathTestEnabled(false);
-                            setStatusText("Click lên bề mặt model để đặt tâm hình trụ");
+                            setShowBoxes(true);
+                            setStatusText(
+                              "Click lên mặt sàn model để đặt Box vật cản (click nút này lần nữa để dừng)",
+                            );
                           }
                           return next;
                         });
                       }}
                     >
-                      {pickCenterEnabled
-                        ? "Đang chọn tâm…"
-                        : "Click model đặt tâm"}
+                      {placeBoxEnabled
+                        ? "Đang đặt Box (dừng)"
+                        : "Click sàn đặt Box"}
                     </button>
                     <button
                       type="button"
                       className="nm-btn"
-                      onClick={handleResetRegionCenter}
                       disabled={!model}
+                      onClick={handleAddQuickBox}
                     >
-                      Về tâm
+                      + Thêm
                     </button>
                   </div>
-                </>
-              )}
-            </div>
 
-            <div className="nm-config-list">
-              {CONFIG_FIELDS.map((field) => (
-                <label key={field.key} className="nm-config-row">
-                  <span>{field.label}</span>
-                  <input
-                    type="number"
-                    className="nm-input"
-                    step={field.step}
-                    min={field.min}
-                    max={field.max}
-                    value={params[field.key]}
-                    onChange={(e) =>
-                      updateNumberParam(field.key, e.target.value)
-                    }
-                  />
-                </label>
-              ))}
+                  {obstacleBoxes.length > 0 && (
+                    <div className="nm-box-list">
+                      {obstacleBoxes.map((box) => (
+                        <div
+                          key={box.id}
+                          className={`nm-box-item${box.id === selectedBoxId ? " selected" : ""}`}
+                          onClick={() => setSelectedBoxId(box.id)}
+                        >
+                          <span>
+                            {box.name} ({box.width}×{box.height}×{box.depth}m)
+                          </span>
+                          <button
+                            type="button"
+                            className="nm-btn nm-btn-ghost"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeBox(box.id);
+                            }}
+                            title="Xóa box này"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-              <label className="nm-config-row">
-                <span>Keep Intermediates</span>
-                <input
-                  type="checkbox"
-                  checked={params.keepIntermediates}
-                  onChange={(e) =>
-                    setParams((prev) => ({
-                      ...prev,
-                      keepIntermediates: e.target.checked,
-                    }))
-                  }
-                />
-              </label>
-            </div>
+                  {selectedBox && (
+                    <div className="nm-box-editor">
+                      <div className="nm-field-grid-3">
+                        <label className="nm-field">
+                          <span className="nm-field-label">Rộng (W)</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.1}
+                            min={0.1}
+                            value={selectedBox.width}
+                            onChange={(e) =>
+                              updateSelectedBox("width", e.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Cao (H)</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.1}
+                            min={0.1}
+                            value={selectedBox.height}
+                            onChange={(e) =>
+                              updateSelectedBox("height", e.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Sâu (D)</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.1}
+                            min={0.1}
+                            value={selectedBox.depth}
+                            onChange={(e) =>
+                              updateSelectedBox("depth", e.target.value)
+                            }
+                          />
+                        </label>
+                      </div>
 
-            {gridEstimate && (
-              <div className="nm-meta">
-                <div className="nm-meta-row">
-                  <span className="nm-meta-key">
-                    Chế độ ({isTiled ? "Tiled" : "Solo"})
-                  </span>
-                  <span
-                    className={`nm-meta-val${isGridHeavy ? " nm-meta-warn" : ""}`}
-                  >
-                    {gridEstimate.width} × {gridEstimate.height} (
-                    {gridEstimate.cells.toLocaleString()})
-                  </span>
+                      <div className="nm-field-grid-3">
+                        <label className="nm-field">
+                          <span className="nm-field-label">X</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.2}
+                            value={selectedBox.x}
+                            onChange={(e) =>
+                              updateSelectedBox("x", e.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Đáy Y</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.2}
+                            value={selectedBox.y}
+                            onChange={(e) =>
+                              updateSelectedBox("y", e.target.value)
+                            }
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Z</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.2}
+                            value={selectedBox.z}
+                            onChange={(e) =>
+                              updateSelectedBox("z", e.target.value)
+                            }
+                          />
+                        </label>
+                      </div>
+
+                      <label className="nm-slider-row">
+                        <span className="nm-meta-row">
+                          <span>Xoay Y</span>
+                          <span>{selectedBox.rotationY}°</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={180}
+                          step={5}
+                          value={selectedBox.rotationY}
+                          onChange={(e) =>
+                            updateSelectedBox("rotationY", e.target.value)
+                          }
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  <div className="nm-upload-sub">
+                    Đặt box đại diện cho decor/tủ/bàn rồi bấm <b>Sinh NavMesh</b>{" "}
+                    để đục lỗ tránh vật cản.
+                  </div>
                 </div>
-              </div>
-            )}
 
-            <details className="nm-details">
-              <summary>Tips</summary>
-              <ul className="nm-tips">
-                <li>
-                  Chỉnh Cell Size &amp; Cell Height trước, bật &quot;Show
-                  Heightfield&quot; để xem trực quan các ô voxel.
-                </li>
-                <li>
-                  Đặt Tile Size = 0 để sinh solo navmesh, đặt giá trị &gt; 0
-                  (vd: 32) để sinh tiled navmesh.
-                </li>
-                <li>
-                  Bỏ chọn &quot;Keep Intermediates&quot; nếu model lớn và thiếu
-                  bộ nhớ WASM.
-                </li>
-              </ul>
-            </details>
+                {/* Vùng sinh hình trụ */}
+                <div className="nm-region-box">
+                  <label className="nm-check">
+                    <input
+                      type="checkbox"
+                      checked={region.enabled}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setRegion((prev) => ({ ...prev, enabled: checked }));
+                        if (!checked) setPickCenterEnabled(false);
+                      }}
+                    />
+                    <span>Giới hạn vùng sinh (Hình trụ)</span>
+                  </label>
+
+                  {region.enabled && (
+                    <>
+                      <div className="nm-slider-row">
+                        <span className="nm-meta-row">
+                          <span>Bán kính (m)</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            style={{
+                              width: 76,
+                              textAlign: "right",
+                              padding: "3px 6px",
+                            }}
+                            min={0.5}
+                            step={0.5}
+                            value={region.radius}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v > 0) {
+                                setRegion((prev) => ({ ...prev, radius: v }));
+                              }
+                            }}
+                          />
+                        </span>
+                        <input
+                          type="range"
+                          min={1}
+                          max={Math.max(maxRegionRadius, region.radius)}
+                          step={0.5}
+                          value={region.radius}
+                          onChange={(e) =>
+                            setRegion((prev) => ({
+                              ...prev,
+                              radius: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="nm-slider-row">
+                        <span className="nm-meta-row">
+                          <span>
+                            Hướng lên (+Y · đỉnh{" "}
+                            {(region.centerY + region.upHeight).toFixed(1)} m)
+                          </span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            style={{
+                              width: 70,
+                              textAlign: "right",
+                              padding: "3px 6px",
+                            }}
+                            min={0}
+                            step={0.5}
+                            value={region.upHeight}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= 0) {
+                                setRegion((prev) => ({ ...prev, upHeight: v }));
+                              }
+                            }}
+                          />
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(maxRegionHeight, region.upHeight)}
+                          step={0.5}
+                          value={region.upHeight}
+                          onChange={(e) =>
+                            setRegion((prev) => ({
+                              ...prev,
+                              upHeight: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="nm-slider-row">
+                        <span className="nm-meta-row">
+                          <span>
+                            Hướng xuống (-Y · đáy{" "}
+                            {(region.centerY - region.downHeight).toFixed(1)} m)
+                          </span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            style={{
+                              width: 70,
+                              textAlign: "right",
+                              padding: "3px 6px",
+                            }}
+                            min={0}
+                            step={0.5}
+                            value={region.downHeight}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v) && v >= 0) {
+                                setRegion((prev) => ({
+                                  ...prev,
+                                  downHeight: v,
+                                }));
+                              }
+                            }}
+                          />
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={Math.max(maxRegionHeight, region.downHeight)}
+                          step={0.5}
+                          value={region.downHeight}
+                          onChange={(e) =>
+                            setRegion((prev) => ({
+                              ...prev,
+                              downHeight: Number(e.target.value),
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div className="nm-field-grid-3">
+                        <label className="nm-field">
+                          <span className="nm-field-label">Tâm X</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.5}
+                            value={region.centerX}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v)) {
+                                setRegion((prev) => ({ ...prev, centerX: v }));
+                              }
+                            }}
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Tâm Y</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.5}
+                            value={region.centerY}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v)) {
+                                setRegion((prev) => ({ ...prev, centerY: v }));
+                              }
+                            }}
+                          />
+                        </label>
+                        <label className="nm-field">
+                          <span className="nm-field-label">Tâm Z</span>
+                          <input
+                            type="number"
+                            className="nm-input"
+                            step={0.5}
+                            value={region.centerZ}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v)) {
+                                setRegion((prev) => ({ ...prev, centerZ: v }));
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
+
+                      <div className="nm-row">
+                        <button
+                          type="button"
+                          className={`nm-btn${pickCenterEnabled ? " nm-btn-active" : ""}`}
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            setPickCenterEnabled((v) => {
+                              const next = !v;
+                              if (next) {
+                                setPlaceBoxEnabled(false);
+                                setPruneModeEnabled(false);
+                                setPathTestEnabled(false);
+                                setStatusText(
+                                  "Click lên bề mặt model để đặt tâm hình trụ",
+                                );
+                              }
+                              return next;
+                            });
+                          }}
+                        >
+                          {pickCenterEnabled
+                            ? "Đang chọn tâm…"
+                            : "Click model đặt tâm"}
+                        </button>
+                        <button
+                          type="button"
+                          className="nm-btn"
+                          onClick={handleResetRegionCenter}
+                          disabled={!model}
+                        >
+                          Về tâm
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <div className="nm-config-list">
+                  {CONFIG_FIELDS.map((field) => (
+                    <label key={field.key} className="nm-config-row">
+                      <span>{field.label}</span>
+                      <input
+                        type="number"
+                        className="nm-input"
+                        step={field.step}
+                        min={field.min}
+                        max={field.max}
+                        value={params[field.key]}
+                        onChange={(e) =>
+                          updateNumberParam(field.key, e.target.value)
+                        }
+                      />
+                    </label>
+                  ))}
+
+                  <label className="nm-config-row">
+                    <span>Keep Intermediates</span>
+                    <input
+                      type="checkbox"
+                      checked={params.keepIntermediates}
+                      onChange={(e) =>
+                        setParams((prev) => ({
+                          ...prev,
+                          keepIntermediates: e.target.checked,
+                        }))
+                      }
+                    />
+                  </label>
+                </div>
+
+                {gridEstimate && (
+                  <div className="nm-meta">
+                    <div className="nm-meta-row">
+                      <span className="nm-meta-key">
+                        Chế độ ({isTiled ? "Tiled" : "Solo"})
+                      </span>
+                      <span
+                        className={`nm-meta-val${isGridHeavy ? " nm-meta-warn" : ""}`}
+                      >
+                        {gridEstimate.width} × {gridEstimate.height} (
+                        {gridEstimate.cells.toLocaleString()})
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <details className="nm-details">
+                  <summary>Tips</summary>
+                  <ul className="nm-tips">
+                    <li>
+                      Chỉnh Cell Size &amp; Cell Height trước, bật &quot;Show
+                      Heightfield&quot; để xem trực quan các ô voxel.
+                    </li>
+                    <li>
+                      Đặt Tile Size = 0 để sinh solo navmesh, đặt giá trị &gt; 0
+                      (vd: 32) để sinh tiled navmesh.
+                    </li>
+                    <li>
+                      Bỏ chọn &quot;Keep Intermediates&quot; nếu model lớn và
+                      thiếu bộ nhớ WASM.
+                    </li>
+                  </ul>
+                </details>
+              </>
+            )}
 
             <button
               type="button"
@@ -1539,11 +1872,11 @@ export default function NavMeshGenerator() {
             </div>
           )}
 
-          {/* 4. Result & Export */}
+          {/* 3. Result & Export */}
           {generated && (
             <section className="nm-section">
               <div className="nm-section-head">
-                <span className="nm-section-title">4. Kết quả & Xuất file</span>
+                <span className="nm-section-title">3. Kết quả & Xuất file</span>
               </div>
 
               <div className="nm-meta">
@@ -1635,10 +1968,10 @@ export default function NavMeshGenerator() {
             </section>
           )}
 
-          {/* 5. Display & Pathfinding Test */}
+          {/* 4. Display & Pathfinding Test */}
           <section className="nm-section">
             <div className="nm-section-head">
-              <span className="nm-section-title">5. Hiển thị & Kiểm tra</span>
+              <span className="nm-section-title">4. Hiển thị & Kiểm tra</span>
             </div>
 
             <div className="nm-check-grid">
@@ -1674,25 +2007,29 @@ export default function NavMeshGenerator() {
                 />
                 <span>Lưới nền</span>
               </label>
+              {isAdvanced && (
+                <label className="nm-check">
+                  <input
+                    type="checkbox"
+                    checked={showBoxes}
+                    onChange={(e) => setShowBoxes(e.target.checked)}
+                  />
+                  <span>Hiện Decor Box</span>
+                </label>
+              )}
+            </div>
+
+            {isAdvanced && (
               <label className="nm-check">
                 <input
                   type="checkbox"
-                  checked={showBoxes}
-                  onChange={(e) => setShowBoxes(e.target.checked)}
+                  checked={showHeightfield}
+                  disabled={!generated?.intermediates}
+                  onChange={(e) => setShowHeightfield(e.target.checked)}
                 />
-                <span>Hiện Decor Box</span>
+                <span>Show Heightfield (cần bật Keep Intermediates)</span>
               </label>
-            </div>
-
-            <label className="nm-check">
-              <input
-                type="checkbox"
-                checked={showHeightfield}
-                disabled={!generated?.intermediates}
-                onChange={(e) => setShowHeightfield(e.target.checked)}
-              />
-              <span>Show Heightfield (cần bật Keep Intermediates)</span>
-            </label>
+            )}
 
             <label className="nm-slider-row">
               <span className="nm-meta-row">

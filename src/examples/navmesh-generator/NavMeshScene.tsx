@@ -331,31 +331,37 @@ function RegionCylinderOverlay({
     return { bottomRing: bottom, midRing: mid, topRing: top, pillars: guides };
   }, [safeR, upH, downH]);
 
+  const isUnlimited = Boolean(region.unlimitedHeight);
+
   return (
     <group position={[region.centerX, region.centerY, region.centerZ]}>
-      <Line
-        points={bottomRing}
-        color="#f97316"
-        lineWidth={2.2}
-        depthTest={false}
-        renderOrder={8}
-      />
+      {!isUnlimited && (
+        <Line
+          points={bottomRing}
+          color="#f97316"
+          lineWidth={2.2}
+          depthTest={false}
+          renderOrder={8}
+        />
+      )}
       <Line
         points={midRing}
-        color="#ffffff"
-        lineWidth={1.2}
+        color={isUnlimited ? "#f59e0b" : "#ffffff"}
+        lineWidth={isUnlimited ? 2.2 : 1.2}
         transparent
-        opacity={0.5}
+        opacity={isUnlimited ? 0.95 : 0.5}
         depthTest={false}
         renderOrder={8}
       />
-      <Line
-        points={topRing}
-        color="#fbbf24"
-        lineWidth={2.2}
-        depthTest={false}
-        renderOrder={8}
-      />
+      {!isUnlimited && (
+        <Line
+          points={topRing}
+          color="#fbbf24"
+          lineWidth={2.2}
+          depthTest={false}
+          renderOrder={8}
+        />
+      )}
       <Line
         points={pillars}
         segments
@@ -366,36 +372,40 @@ function RegionCylinderOverlay({
         depthTest={false}
         renderOrder={8}
       />
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -downH, 0]}
-        renderOrder={6}
-        raycast={noopRaycast}
-      >
-        <circleGeometry args={[safeR, 64]} />
-        <meshBasicMaterial
-          color="#f97316"
-          transparent
-          opacity={0.09}
-          depthWrite={false}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, upH, 0]}
-        renderOrder={6}
-        raycast={noopRaycast}
-      >
-        <circleGeometry args={[safeR, 64]} />
-        <meshBasicMaterial
-          color="#fbbf24"
-          transparent
-          opacity={0.07}
-          depthWrite={false}
-          side={THREE.DoubleSide}
-        />
-      </mesh>
+      {!isUnlimited && (
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, -downH, 0]}
+          renderOrder={6}
+          raycast={noopRaycast}
+        >
+          <circleGeometry args={[safeR, 64]} />
+          <meshBasicMaterial
+            color="#f97316"
+            transparent
+            opacity={0.09}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
+      {!isUnlimited && (
+        <mesh
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, upH, 0]}
+          renderOrder={6}
+          raycast={noopRaycast}
+        >
+          <circleGeometry args={[safeR, 64]} />
+          <meshBasicMaterial
+            color="#fbbf24"
+            transparent
+            opacity={0.07}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
       <mesh
         position={[0, midOffsetY, 0]}
         renderOrder={5}

@@ -66,6 +66,67 @@ export const DEFAULT_NAVMESH_PARAMS: NavMeshParams = {
   keepIntermediates: true,
 };
 
+export type SimpleNavMeshQuality = "fast" | "balanced" | "fine";
+
+export interface SimpleNavMeshConfig {
+  quality: SimpleNavMeshQuality;
+  agentRadius: number;
+  maxStepHeight: number;
+  maxSlopeAngle: number;
+}
+
+export const SIMPLE_QUALITY_PRESETS: Record<
+  SimpleNavMeshQuality,
+  { cs: number; ch: number }
+> = {
+  fast: { cs: 0.3, ch: 0.2 },
+  balanced: { cs: 0.2, ch: 0.2 },
+  fine: { cs: 0.1, ch: 0.1 },
+};
+
+export const DEFAULT_SIMPLE_NAVMESH_CONFIG: SimpleNavMeshConfig = {
+  quality: "balanced",
+  agentRadius: 0.2,
+  maxStepHeight: 0.4,
+  maxSlopeAngle: 60,
+};
+
+export function resolveSimpleNavMeshParams(
+  simple: SimpleNavMeshConfig,
+  boundsSize?: [number, number, number],
+  region?: CylinderRegion,
+): NavMeshParams {
+  const { cs, ch } = SIMPLE_QUALITY_PRESETS[simple.quality];
+  const scale = DEFAULT_NAVMESH_PARAMS.cs / cs;
+  const grid = boundsSize ? estimateVoxelGrid(boundsSize, cs, region) : null;
+  const autoTiled = grid !== null && grid.cells > 2_000_000;
+
+  return {
+    ...DEFAULT_NAVMESH_PARAMS,
+    cs,
+    ch,
+    tileSize: autoTiled ? 64 : 0,
+    borderSize: 0,
+    walkableSlopeAngle: Math.max(0, Math.min(89, simple.maxSlopeAngle)),
+    walkableHeight: Math.max(2, Math.round(0.4 / ch)),
+    walkableClimb: Math.max(0, Math.round(simple.maxStepHeight / ch)),
+    walkableRadius: Math.max(0, Math.round(simple.agentRadius / cs)),
+    maxEdgeLen: Math.max(
+      6,
+      Math.round(DEFAULT_NAVMESH_PARAMS.maxEdgeLen * scale),
+    ),
+    minRegionArea: Math.max(
+      4,
+      Math.round(DEFAULT_NAVMESH_PARAMS.minRegionArea * Math.min(1, scale)),
+    ),
+    mergeRegionArea: Math.max(
+      10,
+      Math.round(DEFAULT_NAVMESH_PARAMS.mergeRegionArea * Math.min(1, scale)),
+    ),
+    keepIntermediates: grid === null || grid.cells <= 1_000_000,
+  };
+}
+
 export interface CylinderRegion {
   enabled: boolean;
   centerX: number;
@@ -74,6 +135,7 @@ export interface CylinderRegion {
   radius: number;
   upHeight: number;
   downHeight: number;
+  unlimitedHeight?: boolean;
 }
 
 export interface ObstacleBox {
@@ -468,14 +530,17 @@ function createCylinderPlanes(
   centerX: number,
   centerZ: number,
   radius: number,
-  minY: number,
-  maxY: number,
+  minY?: number,
+  maxY?: number,
 ): ClipPlane[] {
   // Half-spaces: nx * x + ny * y + nz * z <= d
-  const planes: ClipPlane[] = [
-    { nx: 0, ny: 1, nz: 0, d: maxY },
-    { nx: 0, ny: -1, nz: 0, d: -minY },
-  ];
+  const planes: ClipPlane[] = [];
+  if (maxY !== undefined) {
+    planes.push({ nx: 0, ny: 1, nz: 0, d: maxY });
+  }
+  if (minY !== undefined) {
+    planes.push({ nx: 0, ny: -1, nz: 0, d: -minY });
+  }
   for (let i = 0; i < CYLINDER_CLIP_SIDES; i++) {
     const angle = (i / CYLINDER_CLIP_SIDES) * Math.PI * 2;
     const nx = Math.cos(angle);
@@ -536,18 +601,26 @@ export function clipGeometryToCylinder(
   centerX: number,
   centerZ: number,
   radius: number,
-  minY: number,
-  maxY: number,
+  minY?: number,
+  maxY?: number,
 ): ExtractedGeometry {
   const safeR = Math.max(0.1, radius);
-  const safeMaxY = Math.max(minY + 0.1, maxY);
+  const clipY = minY !== undefined && maxY !== undefined;
+  const safeMinY = clipY ? minY : undefined;
+  const safeMaxY = clipY ? Math.max(minY + 0.1, maxY) : undefined;
   const rSq = safeR * safeR;
   const minX = centerX - safeR;
   const maxX = centerX + safeR;
   const minZ = centerZ - safeR;
   const maxZ = centerZ + safeR;
 
-  const planes = createCylinderPlanes(centerX, centerZ, safeR, minY, safeMaxY);
+  const planes = createCylinderPlanes(
+    centerX,
+    centerZ,
+    safeR,
+    safeMinY,
+    safeMaxY,
+  );
   const srcPos = geometry.positions;
   const srcIdx = geometry.indices;
   const triCount = Math.floor(srcIdx.length / 3);
@@ -593,30 +666,35 @@ export function clipGeometryToCylinder(
     if (
       (x0 < minX && x1 < minX && x2 < minX) ||
       (x0 > maxX && x1 > maxX && x2 > maxX) ||
-      (y0 < minY && y1 < minY && y2 < minY) ||
-      (y0 > safeMaxY && y1 > safeMaxY && y2 > safeMaxY) ||
       (z0 < minZ && z1 < minZ && z2 < minZ) ||
-      (z0 > maxZ && z1 > maxZ && z2 > maxZ)
+      (z0 > maxZ && z1 > maxZ && z2 > maxZ) ||
+      (safeMinY !== undefined &&
+        y0 < safeMinY &&
+        y1 < safeMinY &&
+        y2 < safeMinY) ||
+      (safeMaxY !== undefined &&
+        y0 > safeMaxY &&
+        y1 > safeMaxY &&
+        y2 > safeMaxY)
     ) {
       continue;
     }
 
-    // Fast accept when all 3 vertices lie strictly inside the finite cylinder
+    // Fast accept when all 3 vertices lie strictly inside the cylinder
     const d0 = (x0 - centerX) * (x0 - centerX) + (z0 - centerZ) * (z0 - centerZ);
     const d1 = (x1 - centerX) * (x1 - centerX) + (z1 - centerZ) * (z1 - centerZ);
     const d2 = (x2 - centerX) * (x2 - centerX) + (z2 - centerZ) * (z2 - centerZ);
+    const insideY =
+      safeMinY === undefined ||
+      safeMaxY === undefined ||
+      (y0 >= safeMinY &&
+        y0 <= safeMaxY &&
+        y1 >= safeMinY &&
+        y1 <= safeMaxY &&
+        y2 >= safeMinY &&
+        y2 <= safeMaxY);
 
-    if (
-      d0 <= rSq &&
-      d1 <= rSq &&
-      d2 <= rSq &&
-      y0 >= minY &&
-      y0 <= safeMaxY &&
-      y1 >= minY &&
-      y1 <= safeMaxY &&
-      y2 >= minY &&
-      y2 <= safeMaxY
-    ) {
+    if (d0 <= rSq && d1 <= rSq && d2 <= rSq && insideY) {
       const a = pushVertex(x0, y0, z0);
       const b = pushVertex(x1, y1, z1);
       const c = pushVertex(x2, y2, z2);
@@ -809,6 +887,7 @@ export async function buildNavMeshFromGeometry(
     walkableClimb,
   );
 
+  const unlimitedY = Boolean(region?.unlimitedHeight);
   const minY = region ? region.centerY - Math.max(0, region.downHeight) : 0;
   const rawMaxY = region ? region.centerY + Math.max(0, region.upHeight) : 0;
   const maxY = Math.max(minY + 0.1, rawMaxY);
@@ -819,30 +898,34 @@ export async function buildNavMeshFromGeometry(
         region.centerX,
         region.centerZ,
         region.radius,
-        minY,
-        maxY,
+        unlimitedY ? undefined : minY,
+        unlimitedY ? undefined : maxY,
       )
     : mergedGeometry;
 
   if (targetGeometry.triangleCount === 0) {
     throw new Error(
-      "Không có bề mặt mesh nào nằm trong hình trụ đã chọn. Hãy chỉnh tâm, bán kính hoặc chiều cao lên/xuống.",
+      unlimitedY
+        ? "Không có bề mặt mesh nào nằm trong bán kính đã chọn. Hãy chỉnh tâm hoặc tăng bán kính."
+        : "Không có bề mặt mesh nào nằm trong hình trụ đã chọn. Hãy chỉnh tâm, bán kính hoặc chiều cao lên/xuống.",
     );
   }
 
   await ensureRecast();
 
+  const boundsMinY = unlimitedY ? targetGeometry.boundsMin[1] : minY;
+  const boundsMaxY = unlimitedY ? targetGeometry.boundsMax[1] : maxY;
   const bounds: [[number, number, number], [number, number, number]] | undefined =
     region?.enabled
       ? [
           [
             region.centerX - region.radius,
-            minY - ch * 0.5,
+            boundsMinY - ch * 0.5,
             region.centerZ - region.radius,
           ],
           [
             region.centerX + region.radius,
-            maxY + ch * 0.5,
+            boundsMaxY + ch * 0.5,
             region.centerZ + region.radius,
           ],
         ]
